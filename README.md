@@ -1,48 +1,72 @@
 # SkinLocker
 
-Adds aircraft skins to Falcon BMS 4.38 without overwriting the existing ones, and assigns them to squadrons in campaigns, TEs and training missions.
+SkinLocker adds aircraft skins to Falcon BMS 4.38 as extra skins, so you don't have to overwrite one to install another. It can also set which skin a squadron flies, in campaigns, TEs and training missions.
 
-## Features
+![The Skins tab with the six F-15C skins](images/skins.png)
 
-- **Skins:** see every skin of an aircraft by its tail, drawn from the 3D model. Zoom into any texture.
-- **Add:** select DDS files, a folder or a zip. The textures are matched to the aircraft automatically, with a preview of the result. The new skin goes to the end of the in-game skin rotary.
-- **Replace and remove:** other skins never change their number, so squadrons keep the skin they have.
-- **Squadrons:** open a `.cam`, `.tac` or `.trn` file and assign a skin to squadrons and their planned flights.
-- **History:** every change is backed up and can be undone. Skins can be restored after a BMS update.
+[Download the latest version](../../releases/latest)
 
-## Install
+## What it does
 
-1. Install the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) (x64).
-2. Download `SkinLocker.exe` from [Releases](../../releases) and run it.
+The Skins tab shows every skin an aircraft has. The thumbnails are pictures of the tail, because that's where you can tell squadrons apart. If you'd rather see another part of the texture, zoom in on it in the viewer and click **Set as thumbnail**. You can do that for one skin or for all skins of that aircraft.
 
-Close Falcon BMS before you change anything.
+When you add a skin, it goes after the last one in the skin rotary. SkinLocker works out which file goes where, and shows you the result before it copies anything. If the download has no file for some part of the aircraft, that part uses the texture of a skin you choose.
 
-## Limits
+Removing a skin doesn't renumber the others. That matters because BMS stores a skin as a number, and a shifted number would put the wrong skin on somebody else's squadron.
 
-- Falcon BMS 4.38 only, and only aircraft that use `Materials.mtl`. Older-format aircraft are not listed.
-- Textures must be DDS files, with sides that are multiples of 4.
-- Aircraft with an old-format far LOD (such as the MiG-29) can get new skins, but the far LOD keeps its stock look.
+Every change is backed up first and can be undone from the History tab. The stock BMS textures are never overwritten, even when you replace a stock skin. If a BMS update wipes your added skins, SkinLocker can put them back.
 
-## Files
+## Installing
 
-Backups, settings and the list of added skins are in `%LOCALAPPDATA%\SkinLocker`. Keep this folder: undo and restoring skins depend on it. **History > Clean up** deletes old backups.
+You need Windows (64-bit), Falcon BMS 4.38 and the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) (pick the x64 one).
+
+Download `SkinLocker.exe` from [Releases](../../releases/latest), put it anywhere you like and run it. There is no installer. The exe isn't signed, so Windows may warn you the first time. The full source is here if you'd rather build it yourself.
+
+## Adding a skin
+
+![The Add window with two files matched to the F-15C](images/add.png)
+
+1. Close BMS. SkinLocker won't change files while it's running.
+2. Pick the aircraft on the left and click **Add…**
+3. Drop in the DDS files, a folder or the zip you downloaded.
+4. Check the list. Bold names are your files. The grey ones come from the skin selected under **Base skin**.
+5. Click **Add**.
+
+The new skin is now in the rotary in BMS. To swap out a skin instead of adding one, select it and use **Replace…**
+
+## Giving a squadron a skin
+
+![The Squadrons tab with a campaign file open](images/squadrons.png)
+
+1. Open the Squadrons tab and choose a file from the list. **Open…** takes a `.cam`, `.tac` or `.trn` from anywhere else.
+2. Select one or more squadrons that fly the same aircraft.
+3. Click a skin on the right, then **Save**.
+
+Flights that are already planned for that squadron get the new skin too. Double-click a skin to look at its textures.
+
+## Good to know
+
+- It has been tried in the game mostly with the F-16CM-50. Squadron skins have been checked in the files, but not properly in the game yet. If something looks wrong, please [open an issue](../../issues) with the aircraft and skin number.
+- Aircraft in the older BMS model format aren't supported and don't show up in the list.
+- Textures have to be DDS. PNG and PSD files won't work.
+- A few aircraft, the MiG-29 for example, have an old-format model for long distances. You can add skins to them, but far away they keep the stock look.
+- Backups take space, since skins are big. **Clean up…** on the History tab deletes the ones you don't need.
+- Your backups and settings are in `%LOCALAPPDATA%\SkinLocker`. Don't delete that folder, or undo stops working.
 
 ## Shortcuts
 
 | Key | Action |
 |---|---|
 | Ctrl+F | Search |
-| Ctrl+S | Save squadrons |
 | Ctrl+O | Open a campaign file |
+| Ctrl+S | Save squadrons |
 | Ctrl+Z | Undo |
 | Delete | Remove skin |
 | Ctrl + mouse wheel | Thumbnail size |
 
-Double-click a skin on the Squadrons page to see it in the texture viewer.
+## Building
 
-## Build
-
-Needs Windows and the .NET 8 SDK. There are no other dependencies.
+You need Windows and the .NET 8 SDK, nothing else.
 
 ```
 dotnet publish src/App -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=none -o dist
@@ -50,4 +74,4 @@ dotnet publish src/App -c Release -r win-x64 --self-contained false -p:PublishSi
 
 ## License
 
-[GPL-3.0](LICENSE). Not affiliated with Benchmark Sims. Contains no Falcon BMS files.
+[GPL-3.0](LICENSE). SkinLocker isn't affiliated with Benchmark Sims, and no BMS files are included. The aircraft textures in the screenshots are from Falcon BMS.
