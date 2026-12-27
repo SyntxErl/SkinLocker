@@ -2,7 +2,7 @@
 
 SkinLocker adds aircraft skins to Falcon BMS 4.38 as extra skins, so you don't have to overwrite one to install another. It can also set which skin a squadron flies, in campaigns, TEs and training missions.
 
-![The Skins tab with the six F-15C skins](images/skins.png)
+![The Skins tab with the six F-15C skins](https://i.postimg.cc/Twc5K2yJ/skins.png)
 
 [Download the latest version](../../releases/latest)
 
@@ -24,7 +24,7 @@ Download `SkinLocker.exe` from [Releases](../../releases/latest), put it anywher
 
 ## Adding a skin
 
-![The Add window with two files matched to the F-15C](images/add.png)
+![The Add window with two files matched to the F-15C](https://i.postimg.cc/C5LBkyk0/add.png)
 
 1. Close BMS. SkinLocker won't change files while it's running.
 2. Pick the aircraft on the left and click **Add…**
@@ -36,7 +36,7 @@ The new skin is now in the rotary in BMS. To swap out a skin instead of adding o
 
 ## Giving a squadron a skin
 
-![The Squadrons tab with a campaign file open](images/squadrons.png)
+![The Squadrons tab with a campaign file open](https://i.postimg.cc/yxQJTfyy/squadrons.png)
 
 1. Open the Squadrons tab and choose a file from the list. **Open…** takes a `.cam`, `.tac` or `.trn` from anywhere else.
 2. Select one or more squadrons that fly the same aircraft.
