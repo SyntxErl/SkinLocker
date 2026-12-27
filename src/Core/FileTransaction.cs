@@ -44,7 +44,7 @@ public sealed class BackupStore
 
     public FileTransaction Begin(string title)
     {
-        var name = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + "-" + Guid.NewGuid().ToString("N")[..4];
+        var name = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", System.Globalization.CultureInfo.InvariantCulture) + "-" + Guid.NewGuid().ToString("N")[..4];
         return new FileTransaction(this, Path.Combine(Root, name), title);
     }
 
@@ -52,7 +52,7 @@ public sealed class BackupStore
     public IReadOnlyList<BackupEntry> List()
     {
         var found = new List<BackupEntry>();
-        foreach (var dir in Directory.GetDirectories(Root).OrderByDescending(d => d, StringComparer.Ordinal))
+        foreach (var dir in Directory.GetDirectories(Root))
         {
             var file = Path.Combine(dir, ManifestName);
             if (!File.Exists(file)) continue;
@@ -65,28 +65,30 @@ public sealed class BackupStore
             }
             catch (JsonException) { /* unreadable record: leave its folder alone */ }
         }
-        return found;
+        // By the recorded moment, not by folder name: the clock and the region can change between two changes.
+        return found.OrderByDescending(e => e.Manifest.When.ToUniversalTime()).ThenByDescending(e => e.Folder, StringComparer.Ordinal).ToList();
     }
 
     private string Current(string path) => _former is { Length: > 1 } f && path.StartsWith(f, StringComparison.OrdinalIgnoreCase)
         ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(Root))!, path[f.Length..]) : path;
 
     /// <summary>The entry and every newer one that touches the same files, newest first: what has to be undone together.</summary>
-    public IReadOnlyList<BackupEntry> UndoChain(BackupEntry entry)
+    /// <param name="all">The result of <see cref="List"/>, when already at hand.</param>
+    public IReadOnlyList<BackupEntry> UndoChain(BackupEntry entry, IReadOnlyList<BackupEntry>? all = null)
     {
         var chain = new List<BackupEntry>(); var files = entry.Manifest.Changes.Select(c => c.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
         // Oldest to newest: a later change joins when it touches a file of the chain, and brings its own files along.
-        foreach (var e in List().Where(e => e.Manifest.Status == "done").Reverse().SkipWhile(e => e.Folder != entry.Folder))
+        foreach (var e in (all ?? List()).Where(e => e.Manifest.Status == "done").Reverse().SkipWhile(e => e.Folder != entry.Folder))
             if (e.Folder == entry.Folder || e.Manifest.Changes.Any(c => files.Contains(c.Path))) { chain.Add(e); files.UnionWith(e.Manifest.Changes.Select(c => c.Path)); }
         chain.Reverse(); return chain;
     }
 
     /// <summary>Whether an entry can still be undone: neither it nor a newer change to the same files was cleaned up.</summary>
-    public bool CanUndo(BackupEntry entry)
+    public bool CanUndo(BackupEntry entry, IReadOnlyList<BackupEntry>? all = null)
     {
         if (entry.Manifest.Status != "done") return false;
-        var files = UndoChain(entry).SelectMany(e => e.Manifest.Changes).Select(c => c.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return !List().TakeWhile(e => e.Folder != entry.Folder).Any(e => e.Manifest.Status == "cleaned" && e.Manifest.Changes.Any(c => files.Contains(c.Path)));
+        all ??= List(); var files = UndoChain(entry, all).SelectMany(e => e.Manifest.Changes).Select(c => c.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return !all.TakeWhile(e => e.Folder != entry.Folder).Any(e => e.Manifest.Status == "cleaned" && e.Manifest.Changes.Any(c => files.Contains(c.Path)));
     }
 
     /// <summary>Size of the backup files of an entry, without its small record.</summary>
@@ -116,7 +118,7 @@ public sealed class BackupStore
         var gone = Files(entry).Where(f => undone || IsTexture(f)).ToList();
         // The record first: if this is interrupted, an incomplete backup must never look like a usable one.
         if (!undone) { entry.Manifest.Status = "cleaned"; SaveManifest(entry.Folder, entry.Manifest); }
-        long freed = 0; foreach (var f in gone) { long n = f.Length; f.Delete(); freed += n; }
+        long freed = 0; foreach (var f in gone) { long n = f.Length; Unlock(f.FullName); f.Delete(); freed += n; }
         return freed;
     }
 
@@ -138,6 +140,7 @@ public sealed class BackupStore
                 throw new InvalidOperationException(
                     $"{c.Path} was changed later. Undo newer changes first. Backup: {entry.Folder}");
         }
+        RequireRecovered(entry.Manifest.Changes);
         // Marked pending first, so an interruption is finished by RecoverInterrupted.
         entry.Manifest.Status = "pending";
         SaveManifest(entry.Folder, entry.Manifest);
@@ -147,24 +150,43 @@ public sealed class BackupStore
     }
 
     /// <summary>Rolls back anything left half done by a crash. Returns how many changes were rolled back.</summary>
-    public int RecoverInterrupted()
+    public int RecoverInterrupted() => RecoverInterrupted(out _);
+
+    /// <param name="failed">Changes that could not be rolled back, with the reason. They are tried again the next time.</param>
+    public int RecoverInterrupted(out List<string> failed)
     {
-        int n = 0;
+        int n = 0; failed = new();
         foreach (var e in List().Where(e => e.Manifest.Status == "pending"))
-        {
-            Restore(e.Folder, e.Manifest);
-            e.Manifest.Status = "undone";
-            SaveManifest(e.Folder, e.Manifest);
-            n++;
-        }
+            try
+            {
+                Restore(e.Folder, e.Manifest);
+                e.Manifest.Status = "undone";
+                SaveManifest(e.Folder, e.Manifest);
+                n++;
+            }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { failed.Add($"{e.Manifest.Title}: {x.Message}"); }
         return n;
+    }
+
+    /// <summary>A half-done change must be rolled back before its files change again, or the rollback would destroy the newer change.</summary>
+    internal void RequireRecovered(IEnumerable<FileChange> changes)
+    {
+        var files = changes.Select(c => c.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (List().Any(e => e.Manifest.Status == "pending" && e.Manifest.Changes.Any(c => files.Contains(c.Path))))
+            throw new InvalidOperationException("An interrupted change to these files has not been rolled back yet. Restart SkinLocker.");
+    }
+
+    /// <summary>Windows neither replaces nor deletes read-only files, not even for an administrator.</summary>
+    internal static void Unlock(string path)
+    {
+        if (File.Exists(path) && File.GetAttributes(path) is var a && (a & FileAttributes.ReadOnly) != 0) File.SetAttributes(path, a & ~FileAttributes.ReadOnly);
     }
 
     internal static void Restore(string folder, BackupManifest m)
     {
         foreach (var c in Enumerable.Reverse(m.Changes))
         {
-            File.Delete(c.Path + FileTransaction.TempSuffix);
+            Unlock(c.Path + FileTransaction.TempSuffix); File.Delete(c.Path + FileTransaction.TempSuffix);
             if (c.Backup != null)
             {
                 var saved = Path.Combine(folder, c.Backup);
@@ -174,11 +196,11 @@ public sealed class BackupStore
                 if (File.Exists(c.Path) && Fingerprint(c.Path) == Fingerprint(saved)) continue;
                 var temp = c.Path + FileTransaction.TempSuffix;
                 File.Copy(saved, temp, true);
-                File.Move(temp, c.Path, true);
+                Unlock(c.Path); File.Move(temp, c.Path, true);
             }
             else if (c.Kind == ChangeKind.Create)
             {
-                File.Delete(c.Path);
+                Unlock(c.Path); File.Delete(c.Path);
             }
         }
     }
@@ -217,13 +239,14 @@ public sealed class FileTransaction
 {
     internal const string TempSuffix = ".bsi-tmp";
     private readonly string _folder;
+    private readonly BackupStore _store;
     private int _next;
     private readonly BackupManifest _manifest;
     private readonly List<(FileChange Change, byte[]? Data, string? Source)> _steps = new();
 
     internal FileTransaction(BackupStore store, string folder, string title)
     {
-        _folder = folder;
+        _folder = folder; _store = store;
         _manifest = new BackupManifest { Title = title, When = DateTime.Now };
     }
 
@@ -260,6 +283,7 @@ public sealed class FileTransaction
     public void Commit()
     {
         if (_steps.Count == 0) return;
+        _store.RequireRecovered(_steps.Select(s => s.Change));
         Directory.CreateDirectory(_folder);
         _manifest.Changes = _steps.Select(s => s.Change).ToList();
         BackupStore.SaveManifest(_folder, _manifest);
@@ -284,6 +308,7 @@ public sealed class FileTransaction
             }
             foreach (var (c, _, _) in _steps)
             {
+                BackupStore.Unlock(c.Path);
                 if (c.Kind == ChangeKind.Remove) File.Delete(c.Path);
                 else File.Move(c.Path + TempSuffix, c.Path, true);
             }

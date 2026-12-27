@@ -13,6 +13,7 @@ public sealed class SkinDialog : AppWindow
     private readonly Workspace _ws; private readonly ModelFolder _m; private readonly int? _slot;
     private readonly TextBox _name = new() { MaxLength = 60 }; private readonly SkinCombo _base; private readonly StackPanel _rows = new(); private readonly TextBlock _note = new() { TextWrapping = TextWrapping.Wrap };
     private readonly Button _ok = new() { MinWidth = 80 }; private readonly Dictionary<string, string> _files = new(StringComparer.OrdinalIgnoreCase); private readonly List<string> _picked = new(); private readonly List<string> _lost = new();
+    private readonly HashSet<string> _byHand = new(StringComparer.OrdinalIgnoreCase); private int _from; // places the user filled, and the skin they belong to
     private readonly Image _preview = new() { Stretch = Stretch.Uniform, Margin = new Thickness(6) }; private int _drawn;
     public string SkinName => _name.Text.Trim();
     public int BaseSet => _slot ?? _base.Slot;
@@ -22,7 +23,7 @@ public sealed class SkinDialog : AppWindow
     public void Restore(string name, int from, IReadOnlyDictionary<string, string> files)
     {
         _name.Text = name; if (_slot == null) _base.SelectedItem = _base.Items.OfType<SkinTile>().FirstOrDefault(t => t.Slot == from);
-        foreach (var f in files) _files[f.Key] = f.Value; Draw();
+        foreach (var f in files) { _files[f.Key] = f.Value; _byHand.Add(f.Key); } Draw();
     }
 
     internal static string Kind(SkinTexture t) => t.Slot switch { 0 => "Albedo", 1 => "ARMW", 2 => "Normal", 3 => "Emissive", _ => "Other" };
@@ -44,7 +45,7 @@ public sealed class SkinDialog : AppWindow
         if (slot == null)
         {
             Row("Base skin", _base); _base.ToolTip = "Missing textures are taken from this skin";
-            _base.SelectionChanged += (_, _) => { _files.Clear(); Match(_picked); Draw(); };
+            _from = _base.Slot; _base.SelectionChanged += (_, _) => { ChangeBase(); Draw(); };
         }
         var pick = new Button { Content = "Select files…", Margin = new Thickness(0, 0, 4, 0) }; pick.Click += async (_, _) => { var d = new OpenFileDialog { Filter = "DDS textures and zip files|*.dds;*.zip", Multiselect = true }; if (d.ShowDialog(this) == true) await Take(d.FileNames); };
         var folder = new Button { Content = "Select folder…" }; folder.Click += async (_, _) => { var d = new OpenFolderDialog(); if (d.ShowDialog(this) == true) await Take(new[] { d.FolderName }); };
@@ -77,10 +78,19 @@ public sealed class SkinDialog : AppWindow
         Match(list); Draw();
     }
 
+    /// <summary>Finds the places again on another base skin. What the user placed by hand stays in the same place of the aircraft.</summary>
+    private void ChangeBase()
+    {
+        var hand = _files.Where(f => _byHand.Contains(f.Key)).Select(f => (File: _m.Counterpart(_from, f.Key, BaseSet), Source: f.Value)).ToList();
+        _files.Clear(); _byHand.Clear(); _from = BaseSet; Match(_picked);
+        foreach (var (file, source) in hand)
+            if (file != null) { _files[file] = source; _byHand.Add(file); _lost.Remove(source); } else if (!_lost.Contains(source)) _lost.Add(source);
+    }
+
     /// <summary>Puts files where they belong and remembers the ones that found no place.</summary>
     private void Match(List<string> list)
     {
-        var hits = TextureMatcher.Match(_m, BaseSet, list); foreach (var h in hits) _files[h.Key] = h.Value;
+        var hits = TextureMatcher.Match(_m, BaseSet, list); foreach (var h in hits) { _files[h.Key] = h.Value; _byHand.Remove(h.Key); }
         // A second copy of a file that did find its place is nothing to ask about.
         var placed = _files.Values.Select(Path.GetFileName).ToHashSet(StringComparer.OrdinalIgnoreCase);
         _lost.RemoveAll(l => list.Contains(l)); _lost.AddRange(list.Where(p => !placed.Contains(Path.GetFileName(p))));
@@ -121,7 +131,7 @@ public sealed class SkinDialog : AppWindow
         var use = new ComboBox { Width = 230, VerticalAlignment = VerticalAlignment.Center }; DockPanel.SetDock(use, Dock.Right); use.Items.Add(new ComboBoxItem { Content = "Not used" });
         foreach (var t in _m.TexturesOf(BaseSet)) use.Items.Add(new ComboBoxItem { Content = $"{Kind(t)}, {SkinTextures.Nice(t.Materials[0])}", Tag = t.File });
         use.SelectedIndex = 0; System.Windows.Automation.AutomationProperties.SetName(use, "Use " + Path.GetFileName(file) + " as");
-        use.SelectionChanged += (_, _) => { if ((use.SelectedItem as ComboBoxItem)?.Tag is string to) { _files[to] = file; _lost.Remove(file); Dispatcher.BeginInvoke(Draw); } };
+        use.SelectionChanged += (_, _) => { if ((use.SelectedItem as ComboBoxItem)?.Tag is string to) { _files[to] = file; _byHand.Add(to); _lost.Remove(file); Dispatcher.BeginInvoke(Draw); } };
         return new DockPanel { Margin = new Thickness(6, 3, 6, 3), Children = { img, use, new TextBlock { Text = Path.GetFileName(file), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 12, 0), TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = file } } };
     }
 
@@ -130,8 +140,8 @@ public sealed class SkinDialog : AppWindow
     {
             _files.TryGetValue(t.File, out var chosen);
             var img = new Image { Width = 40, Height = 40 }; _ = Load(img, chosen ?? _m.FullPath(t.File));
-            var choose = new Button { Content = "Select…" }; choose.Click += (_, _) => { var d = new OpenFileDialog { Filter = "DDS textures|*.dds" }; if (d.ShowDialog(this) == true) { _files[t.File] = d.FileName; Draw(); } };
-            var clear = new Button { Content = "Clear", Margin = new Thickness(4, 0, 0, 0), Visibility = chosen == null ? Visibility.Hidden : Visibility.Visible }; clear.Click += (_, _) => { _files.Remove(t.File); Draw(); };
+            var choose = new Button { Content = "Select…" }; choose.Click += (_, _) => { var d = new OpenFileDialog { Filter = "DDS textures|*.dds" }; if (d.ShowDialog(this) == true) { _files[t.File] = d.FileName; _byHand.Add(t.File); Draw(); } };
+            var clear = new Button { Content = "Clear", Margin = new Thickness(4, 0, 0, 0), Visibility = chosen == null ? Visibility.Hidden : Visibility.Visible }; clear.Click += (_, _) => { _files.Remove(t.File); _byHand.Remove(t.File); Draw(); };
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { choose, clear } }; DockPanel.SetDock(buttons, Dock.Right); DockPanel.SetDock(img, Dock.Left);
             var kind = new TextBlock { Text = Kind(t), Width = 76, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0), ToolTip = string.Join("\n", t.Materials) }; DockPanel.SetDock(kind, Dock.Left);
             // What is new stands out by weight; what stays is quieter.

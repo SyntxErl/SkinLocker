@@ -3,6 +3,9 @@ using System.Text.RegularExpressions;
 
 namespace BmsSkins.Core;
 
+/// <summary>Added skins can never be put back, because the game files they belonged to are different now.</summary>
+public sealed class CannotReapplyException(string message) : InvalidOperationException(message);
+
 /// <summary>Adds, replaces and removes skins. Slots are never renumbered, so squadrons keep the skin they had.</summary>
 public sealed class SkinEditor
 {
@@ -18,7 +21,11 @@ public sealed class SkinEditor
         _store = store; _statePath = statePath; _guard = guard ?? (() => { });
     }
 
-    public ModelState? StateOf(ModelFolder m) => Load(m.ModelsRoot, m.Id).Models.GetValueOrDefault(AppState.Key(m.ModelsRoot, m.Id));
+    public ModelState? StateOf(ModelFolder m)
+    {
+        try { return Load(m.ModelsRoot, m.Id).Models.GetValueOrDefault(AppState.Key(m.ModelsRoot, m.Id)); }
+        catch (InvalidDataException) { return null; } // NeedsReapply reports it
+    }
 
     // Each aircraft has its own file, so undoing a change to one never depends on changes to another.
     private string FileFor(string modelsRoot, string id) =>
@@ -30,7 +37,22 @@ public sealed class SkinEditor
         // Earlier versions kept every aircraft in one file.
         var key = AppState.Key(modelsRoot, id); var one = new AppState();
         if (AppState.Load(_statePath).Models.TryGetValue(key, out var ms)) one.Models[key] = ms;
+        else if (Moved(modelsRoot, id) is { } moved) one.Models[key] = moved;
         return one;
+    }
+
+    /// <summary>The record of an aircraft from a BMS folder that is gone, when the lists here are the ones it describes: the user moved BMS.</summary>
+    private ModelState? Moved(string modelsRoot, string id)
+    {
+        var dir = Path.ChangeExtension(_statePath, null); if (!Directory.Exists(dir)) return null;
+        foreach (var f in Directory.GetFiles(dir, id + "-*.json"))
+            try
+            {
+                foreach (var (key, ms) in AppState.Load(f).Models)
+                    if (key.EndsWith("|" + id, StringComparison.Ordinal) && ms.Slots.Count > 0 && !Directory.Exists(key[..^(id.Length + 1)]) && !Differs(modelsRoot, id, ms)) return ms;
+            }
+            catch (InvalidDataException) { }
+        return null;
     }
 
     /// <summary>Adds a skin after the last one, or in the first emptied slot. Returns its 0-based slot.</summary>
@@ -108,7 +130,14 @@ public sealed class SkinEditor
     /// <summary>True when the game files no longer contain what the app installed.</summary>
     public bool NeedsReapply(string modelsRoot, string id)
     {
-        if (!Load(modelsRoot, id).Models.TryGetValue(AppState.Key(modelsRoot, id), out var ms) || ms.Slots.Count == 0) return false;
+        ModelState? ms;
+        try { if (!Load(modelsRoot, id).Models.TryGetValue(AppState.Key(modelsRoot, id), out ms) || ms.Slots.Count == 0) return false; }
+        catch (InvalidDataException) { return true; }
+        return Differs(modelsRoot, id, ms);
+    }
+
+    private static bool Differs(string modelsRoot, string id, ModelState ms)
+    {
         try
         {
             var m = ModelFolder.Load(modelsRoot, id, Sizes(ms));
@@ -123,18 +152,21 @@ public sealed class SkinEditor
     public void Reapply(string modelsRoot, string id, string? label = null)
     {
         _guard();
-        var state = Load(modelsRoot, id);
+        AppState state;
+        try { state = Load(modelsRoot, id); } catch (InvalidDataException) { throw new CannotReapplyException("The list of added skins is damaged."); }
         if (!state.Models.TryGetValue(AppState.Key(modelsRoot, id), out var ms) || ms.Slots.Count == 0) return;
         var m = ModelFolder.Load(modelsRoot, id, Sizes(ms));
         if (m.CannotEditReason != null) throw new InvalidOperationException(m.CannotEditReason);
         int total = ms.Total;
         bool counts = (m.SetCount == ms.StockCount || m.SetCount == total) && m.Lods.All(l => l.Sets.Count == ms.StockCount || l.Sets.Count == total);
         if (!counts || m.Lods.Any(l => ms.Slots.Any(s => !s.Groups.ContainsKey(Path.GetFileName(l.BmlPath)))))
-            throw new InvalidOperationException("Restore failed: the update changed the stock skins of this aircraft. Add your skins again.");
+            throw new CannotReapplyException("The stock skins of this aircraft have changed.");
+        if (m.Lods.Any(l => ms.Slots.Any(s => s.Groups[Path.GetFileName(l.BmlPath)].Length != l.Sets[0].Length)))
+            throw new CannotReapplyException("The materials of this aircraft have changed.");
         var missing = ms.Slots.SelectMany(s => s.Materials).SelectMany(ModelFolder.TexturesIn).Select(t => t.File)
             .FirstOrDefault(f => IsOurs(f) && !File.Exists(m.FullPath(f)));
-        if (missing != null) throw new FileNotFoundException($"{missing} is missing. Restore failed. Add the skins again.");
-        if (total > ms.StockCount && m.CannotAddReason != null) throw new InvalidOperationException(m.CannotAddReason);
+        if (missing != null) throw new CannotReapplyException($"{missing} is missing.");
+        if (total > ms.StockCount && m.CannotAddReason != null) throw new CannotReapplyException(m.CannotAddReason);
 
         var tx = _store.Begin($"Restore skins of {label ?? id} after an update");
         foreach (var l in m.Lods)
@@ -148,6 +180,14 @@ public sealed class SkinEditor
         Finish(m, state, ms, tx);
     }
 
+    /// <summary>Drops the record of the added skins, so the aircraft can be used again as it is now. No game file changes.</summary>
+    public void Forget(string modelsRoot, string id, string? label = null)
+    {
+        var tx = _store.Begin($"Drop the list of added skins of {label ?? id}");
+        tx.Write(FileFor(modelsRoot, id), new AppState().ToBytes());
+        tx.Commit();
+    }
+
     // ---- internals ----
 
     private (ModelFolder, AppState, ModelState) Open(ModelFolder model)
@@ -155,7 +195,7 @@ public sealed class SkinEditor
         _guard();
         // Always start from what is on disk now, not from what the screen was showing.
         if (NeedsReapply(model.ModelsRoot, model.Id))
-            throw new InvalidOperationException("A BMS update removed your skins from this aircraft. Restore them first.");
+            throw new InvalidOperationException("The added skins of this aircraft no longer match the game files. Use Restore skins first.");
         var m = ModelFolder.Load(model.ModelsRoot, model.Id);
         m.Label = model.Label;
         if (m.CannotEditReason != null) throw new InvalidOperationException(m.CannotEditReason);

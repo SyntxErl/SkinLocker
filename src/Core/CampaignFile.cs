@@ -91,6 +91,9 @@ public sealed class CampaignFile
 
     public string Path { get; }
     public IReadOnlyList<Squadron> Squadrons { get; }
+    private readonly string?[] _teams = new string?[8];
+    /// <summary>What the file itself calls a team. Every theater, and many a mission, has its own names.</summary>
+    public string Team(int team) => team >= 0 && team < _teams.Length && _teams[team] is { } n && n.Any(char.IsLetterOrDigit) ? n : $"Team {team}";
 
     public static CampaignFile Load(string path, GameDatabase db) => new(path, File.ReadAllBytes(path), db);
 
@@ -103,6 +106,7 @@ public sealed class CampaignFile
             _uni = entries.FirstOrDefault(e => e.Name.EndsWith(".uni", StringComparison.OrdinalIgnoreCase));
             var ver = entries.FirstOrDefault(e => e.Name.EndsWith(".ver", StringComparison.OrdinalIgnoreCase));
             if (_uni == null || _uni.Size < 10) return;
+            if (entries.FirstOrDefault(e => e.Name.EndsWith(".tea", StringComparison.OrdinalIgnoreCase)) is { } tea) ReadTeams(file.AsSpan(tea.Offset, tea.Size));
             int size = BinaryPrimitives.ReadInt32LittleEndian(file.AsSpan(_uni.Offset + 6));
             if (size == 0) return;
             if (ver == null || !int.TryParse(Encoding.ASCII.GetString(file, ver.Offset, ver.Size).Trim('\0', ' ', '\r', '\n'), out var v) || v < 105)
@@ -116,6 +120,22 @@ public sealed class CampaignFile
         {
             throw new InvalidDataException($"{System.IO.Path.GetFileName(path)} is not a valid campaign file.", e);
         }
+    }
+
+    /// <summary>
+    /// Team records: id (8 bytes), type (2), number (1), ... name at 453 (20 bytes), at least 802 bytes in all. Some carry a
+    /// list of missions behind that, so the next record is looked for by its type and number.
+    /// </summary>
+    private void ReadTeams(ReadOnlySpan<byte> r)
+    {
+        const int Size = 802, Name = 453;
+        for (int team = 0, p = 2; team < _teams.Length; team++)
+            for (int q = p; q + Size <= r.Length; q++)
+            {
+                if (r[q + 10] != team || !r.Slice(q + 8, 2).SequenceEqual(r.Slice(10, 2))) continue;
+                var name = r.Slice(q + Name, 20); int n = name.IndexOf((byte)0); if (n < 0 || name[..n].IndexOfAnyInRange((byte)0, (byte)31) >= 0) continue;
+                _teams[team] = Encoding.Latin1.GetString(name[..n]).Trim(); p = q + Size; break;
+            }
     }
 
     private static List<Entry> Directory(byte[] b)

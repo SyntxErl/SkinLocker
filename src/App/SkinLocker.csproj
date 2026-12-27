@@ -3,13 +3,14 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
+    <RollForward>Major</RollForward>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>SkinLocker</RootNamespace>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
     <AssemblyTitle>SkinLocker</AssemblyTitle>
     <Product>SkinLocker</Product>
-    <Version>1.0.2</Version>
+    <Version>1.0.3</Version>
     <Authors>SyntxErl</Authors>
     <Copyright>Copyright (C) 2026 SyntxErl. GPL-3.0</Copyright>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>

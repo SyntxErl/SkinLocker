@@ -23,7 +23,7 @@ public sealed class Settings { public string? BaseDir { get; set; } public strin
 public sealed class Workspace
 {
     private readonly string _settingsPath;
-    private readonly ConcurrentDictionary<string, GameDatabase> _dbs = new();
+    private readonly ConcurrentDictionary<Theater, GameDatabase> _dbs = new();
     private readonly ConcurrentDictionary<string, BitmapSource> _images = new();
     private readonly ConcurrentDictionary<string, Lazy<Tail?>> _tails = new();
     private readonly SemaphoreSlim _decode = new(4);
@@ -44,8 +44,9 @@ public sealed class Workspace
         Scratch = Path.Combine(dataDir, "unpacked"); ClearScratch();
         Store = new BackupStore(Path.Combine(dataDir, "backups"), data.Former);
         Editor = new SkinEditor(Store, Path.Combine(dataDir, "skins.json"), GameGuard.ThrowIfRunning);
-        var dir = baseDir ?? Settings.BaseDir ?? GameInstall.FindBaseDir();
-        if (dir != null && GameInstall.IsBaseDir(dir)) OpenGame(dir);
+        // The user may have moved or reinstalled BMS since the last time; Windows then knows the new place.
+        var dir = new[] { baseDir, Settings.BaseDir }.FirstOrDefault(d => d != null && GameInstall.IsSupported(d)) ?? GameInstall.FindBaseDir();
+        if (dir != null) OpenGame(dir);
     }
 
     public void OpenGame(string dir)
@@ -58,7 +59,7 @@ public sealed class Workspace
     public void ClearScratch() { try { if (Directory.Exists(Scratch)) Directory.Delete(Scratch, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
 
     public void SaveSettings() => File.WriteAllText(_settingsPath, JsonSerializer.Serialize(Settings, new JsonSerializerOptions { WriteIndented = true }));
-    public GameDatabase Db(Theater t) => _dbs.GetOrAdd(t.Name, _ => new GameDatabase(t));
+    public GameDatabase Db(Theater t) => _dbs.GetOrAdd(t, _ => new GameDatabase(t));
 
     public List<SkinUse> UsesOf(string modelId, out List<string> unreadable) => Campaigns.UsesOf(modelId,
         Game!.Theaters.Where(t => string.Equals(t.ModelsRoot, Theater!.ModelsRoot, StringComparison.OrdinalIgnoreCase)).Select(t => (t, Db(t))), out unreadable);
@@ -129,7 +130,7 @@ public sealed class Workspace
         if (allSkins)
         {
             // "All" means all: earlier choices for single skins give way.
-            foreach (var k in Settings.SkinThumbnails.Keys.Where(k => k.StartsWith(Key(m) + "|")).ToList()) Settings.SkinThumbnails.Remove(k);
+            foreach (var k in Settings.SkinThumbnails.Keys.Where(k => k.StartsWith(Key(m) + "|", StringComparison.Ordinal)).ToList()) Settings.SkinThumbnails.Remove(k);
             Settings.Thumbnails[Key(m)] = crop;
         }
         else Settings.SkinThumbnails[Key(m, set)] = new SkinThumbnail(crop, m.PaintAt(set, crop.Part)!);
@@ -187,7 +188,4 @@ public sealed class Workspace
         }
         finally { _decode.Release(); }
     }
-
-    public string Team(int team) => Theater!.Name.Contains("Hellas", StringComparison.OrdinalIgnoreCase) || team >= Teams.Length ? $"Team {team}" : Teams[team];
-    private static readonly string[] Teams = { "Neutral", "US", "South Korea", "Japan", "Russia", "China", "North Korea", "Team 7" };
 }

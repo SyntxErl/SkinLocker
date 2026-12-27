@@ -31,9 +31,10 @@ public partial class App : Application
         _single = Lock(DataFolder.Name, parent); if (_single == null) { MessageBox.Show("SkinLocker is already open."); Shutdown(); return; }
         // Versions before 1.0.2 use this lock. Holding it keeps them from working on the same files at the same time.
         _former = Lock(DataFolder.FormerName, parent); if (_former == null) { MessageBox.Show("An older version of SkinLocker is open. Close it, then start this one again."); Shutdown(); return; }
-        var data = DataFolder.Open(parent);
         DispatcherUnhandledException += (_, x) => { MessageBox.Show(x.Exception.Message, "SkinLocker", MessageBoxButton.OK, MessageBoxImage.Warning); x.Handled = true; };
-        new MainWindow(new Workspace(data, Arg("--base"))).Show();
+        // Without a window nothing could end the program, and it would keep the next start from opening.
+        try { new MainWindow(new Workspace(DataFolder.Open(parent), Arg("--base"))).Show(); }
+        catch (Exception x) { MessageBox.Show("SkinLocker could not start.\n\n" + x.Message, "SkinLocker", MessageBoxButton.OK, MessageBoxImage.Error); Shutdown(1); }
     }
 }
 

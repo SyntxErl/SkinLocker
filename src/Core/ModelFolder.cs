@@ -74,13 +74,19 @@ public sealed class ModelFolder
         if (!sets.Success) throw new InvalidDataException($"{m.ParentPath} has no TextureSets line.");
         m.SetCount = int.Parse(sets.Groups[2].Value, CultureInfo.InvariantCulture);
         if (m.SetCount < 1) throw new InvalidDataException($"{m.ParentPath} has no skins.");
-        m._root = JsonNode.Parse(File.ReadAllText(m.MaterialsPath),
-            documentOptions: new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip })
-            ?? throw new InvalidDataException(m.MaterialsPath + " is empty.");
-        if (m._root["Materials"] is not JsonArray) throw new InvalidDataException(m.MaterialsPath + " has no material list.");
-
-        foreach (Match l in Regex.Matches(m._parentText, @"^\s*AddLOD\s*=\s*(.+?\.bml)\s", RegexOptions.Multiline | RegexOptions.IgnoreCase))
+        try
         {
+            m._root = JsonNode.Parse(File.ReadAllText(m.MaterialsPath),
+                documentOptions: new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip })
+                ?? throw new InvalidDataException(m.MaterialsPath + " is empty.");
+            if (m._root["Materials"] is not JsonArray) throw new InvalidDataException(m.MaterialsPath + " has no material list.");
+        }
+        catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException) { throw new InvalidDataException($"{m.MaterialsPath} is damaged. {e.Message}", e); }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (Match l in Regex.Matches(m._parentText, @"^\s*AddLOD\s*=\s*(.+?\.bml)\s", RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+        {
+            if (!seen.Add(Path.GetFileName(l.Groups[1].Value))) continue; // the MiG-21F-13 names one file for two distances
             var bml = Path.Combine(m.Dir, l.Groups[1].Value);
             if (!File.Exists(bml)) { m.CannotEditReason ??= "Not supported: a model file (.bml) is missing."; continue; }
             var lod = new Lod { BmlPath = bml };
@@ -235,6 +241,12 @@ public sealed class ModelFolder
 
     /// <summary>Whether the paint at a position is laid over other paint, such as markings.</summary>
     internal bool IsSeeThrough(int set, int part) => ((string?)FindMaterial(Lods[0].Sets[set][part])?["Template"]?["Material"])?.Contains("Alpha", StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>The texture another skin has in the place where this skin has a given one, or null.</summary>
+    public string? Counterpart(int set, string file, int other) => Lods.SelectMany(l => l.Sets[set].Select((n, i) => (Name: n, Other: l.Sets[other][i])))
+        .OrderBy(p => IsPaint(p.Name) ? 0 : 1)
+        .SelectMany(p => TexturesIn(FindMaterial(p.Name)).Where(t => string.Equals(t.File, file, StringComparison.OrdinalIgnoreCase))
+            .SelectMany(t => TexturesIn(FindMaterial(p.Other)).Where(o => o.Slot == t.Slot).Select(o => o.File))).FirstOrDefault();
 
     /// <summary>The position at which a skin uses a paint texture, or null.</summary>
     public int? PartOf(int set, string file)

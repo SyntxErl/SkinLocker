@@ -34,8 +34,11 @@ public sealed class AppState
     public static string Key(string modelsRoot, string id) =>
         Path.GetFullPath(modelsRoot).TrimEnd('\\', '/').ToLowerInvariant() + "|" + id;
 
-    public static AppState Load(string path) =>
-        File.Exists(path) ? JsonSerializer.Deserialize<AppState>(File.ReadAllText(path)) ?? new() : new();
+    public static AppState Load(string path)
+    {
+        try { return File.Exists(path) ? JsonSerializer.Deserialize<AppState>(File.ReadAllText(path)) ?? new() : new(); }
+        catch (JsonException e) { throw new InvalidDataException($"{path} is damaged.", e); }
+    }
 
     public byte[] ToBytes() => JsonSerializer.SerializeToUtf8Bytes(this, Json);
 }

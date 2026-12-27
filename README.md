@@ -18,7 +18,7 @@ Every change is backed up first and can be undone from the History tab. The stoc
 
 ## Installing
 
-You need Windows (64-bit), Falcon BMS 4.38 and the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) (pick the x64 one).
+You need Windows (64-bit), Falcon BMS 4.38 and the [.NET Desktop Runtime](https://dotnet.microsoft.com/download/dotnet), version 8 or newer (pick the x64 one).
 
 Download `SkinLocker.exe` from [Releases](../../releases/latest), put it anywhere you like and run it. There is no installer. The exe isn't signed, so Windows may warn you the first time. The full source is here if you'd rather build it yourself.
 

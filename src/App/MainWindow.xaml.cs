@@ -37,6 +37,7 @@ public partial class MainWindow : AppWindow
 {
     private readonly Workspace _ws;
     private ModelFolder? _model, _pickModel;
+    private Aircraft? _shown; // the aircraft on the Skins page, also while a search hides it from the list
     private int _load, _rowLoad; // identify the newest load, so slower older ones drop their results
     private Action? _banner;
     private CampaignFile? _campaign;
@@ -62,8 +63,7 @@ public partial class MainWindow : AppWindow
         menu.Opened += (_, _) => { ((MenuItem)menu.Items[0]).IsEnabled = GiveButton.IsEnabled; ((MenuItem)menu.Items[1]).IsEnabled = ReplaceButton.IsEnabled; ((MenuItem)menu.Items[2]).IsEnabled = RemoveButton.IsEnabled; }; Sheet.ContextMenu = menu;
         Loaded += async (_, _) => await Run("Loading BMS data…", async () =>
         {
-            if (_ws.Store.RecoverInterrupted() > 0) MessageBox.Show(this, "The last operation was interrupted. All files were restored from backup.", Title);
-            await LoadGame();
+            await Recover(); await LoadGame();
             if (_ws.Settings.CampaignFile is { } last && File.Exists(last) && _ws.Theater != null && last.StartsWith(_ws.Theater.CampaignDir, StringComparison.OrdinalIgnoreCase)) await OpenFile(last);
         });
         Closing += (_, e) => { e.Cancel = !MayLeaveCampaign(); if (!e.Cancel) { _ws.Settings.ThumbnailSize = Math.Round(SizeSlider.Value); _ws.Settings.Aircraft = _model?.Id; _ws.Settings.CampaignFile = _campaign?.Path; _ws.SaveSettings(); } };
@@ -76,16 +76,26 @@ public partial class MainWindow : AppWindow
     private async Task WatchGame()
     {
         bool now = await Task.Run(GameGuard.IsRunning); if (now == _running) return;
-        _running = now; GameNote.Visibility = now ? Visibility.Visible : Visibility.Collapsed; ShowActions(); ShowSaveButtons();
+        _running = now; if (!now && Root.IsEnabled) await Recover(); GameNote.Visibility = now ? Visibility.Visible : Visibility.Collapsed; ShowActions(); ShowSaveButtons();
+    }
+
+    /// <summary>Rolls back a change that was cut short. The rest of the program works without it, so a failure is only reported.</summary>
+    private async Task Recover()
+    {
+        // The game may have the files open; WatchGame comes back here once it is closed.
+        var (done, failed) = await Task.Run(() => GameGuard.IsRunning() ? (0, new List<string>()) : (_ws.Store.RecoverInterrupted(out var f), f));
+        if (done > 0) MessageBox.Show(this, "The last operation was interrupted. All files were restored from backup.", Title);
+        if (failed.Count > 0) MessageBox.Show(this, "An interrupted change could not be rolled back. SkinLocker tries again at the next start.\n\n" + string.Join("\n", failed), Title, MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
     /// <summary>After BMS or another program wrote the open file, reads it again and keeps the choices not saved yet.</summary>
     private async Task CatchUp()
     {
-        if (_campaign is not { } old || !Root.IsEnabled || !File.Exists(old.Path) || await Task.Run(old.IsUnchangedOnDisk) || _campaign != old) return;
+        if (_campaign is not { } old || !Root.IsEnabled || !File.Exists(old.Path)) return;
+        try { if (await Task.Run(old.IsUnchangedOnDisk) || _campaign != old) return; } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
         var chosen = _pending.Join(old.Squadrons, p => p.Key, q => q.Offset, (p, q) => (q.CampId, q.Aircraft.ModelId, Skin: p.Value)).ToList();
         try { var db = _ws.Db(_ws.Theater!); _campaign = await Task.Run(() => CampaignFile.Load(old.Path, db)); }
-        catch (Exception e) when (e is IOException or InvalidDataException) { return; } // still being written; the next visit tries again
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { return; } // still being written; the next visit tries again
         _pending.Clear(); _steps.Clear();
         foreach (var c in chosen) if (_campaign.Squadrons.FirstOrDefault(q => q.CampId == c.CampId && q.Aircraft.ModelId == c.ModelId) is { } q && !Wears(q, c.Skin)) _pending[q.Offset] = c.Skin;
         ShowSquadrons(); Say($"{Path.GetFileName(old.Path)} was changed by another program and reloaded." + (_pending.Count > 0 ? " Unsaved assignments are kept." : ""));
@@ -143,16 +153,20 @@ public partial class MainWindow : AppWindow
     {
         if (_ws.Game == null) { ShowBanner("Falcon BMS 4.38 not found.", "Select folder…", () => PickFolder(this, new RoutedEventArgs())); return; }
         FolderText.Text = _ws.Game.BaseDir; FolderButton.ToolTip = $"{_ws.Game.BaseDir}\nClick to change";
+        // An add-on that is damaged or half removed must not keep the program from starting.
+        string? broken = null; var first = _ws.Game.Theaters[0];
+        if (_ws.Theater != first) try { var t = _ws.Theater!; await Task.Run(() => _ws.Db(t)); } catch (Exception e) { broken = $"{_ws.Theater!.Name} could not be loaded: {e.Message}"; _ws.Theater = first; }
         _updating = true; TheaterBox.ItemsSource = _ws.Game.Theaters; TheaterBox.SelectedItem = _ws.Theater; _updating = false;
         await LoadTheater();
+        if (broken != null) Say(broken); else if (GameInstall.IsNewer(_ws.Game.BaseDir)) Say($"SkinLocker was made for Falcon BMS {GameInstall.Made}. It has not been tested with {GameInstall.VersionOf(_ws.Game.BaseDir)}.");
     }
 
     private async Task LoadTheater()
     {
         var t = _ws.Theater!;
         await Task.Run(() => _ws.Db(t));
-        _models.Clear(); _offer = null; _pickModel = null; ShowAircraft();
-        if (AircraftList.SelectedItem == null) AircraftList.SelectedIndex = 0; else await ShowModel(0);
+        _models.Clear(); _offer = null; _pickModel = null; _shown = null; ShowAircraft();
+        if (AircraftList.SelectedItem == null && AircraftList.Items.Count > 0) AircraftList.SelectedIndex = 0; else await ShowModel(0);
         _campaign = null; _pending.Clear(); _steps.Clear();
         var files = GameInstall.CampaignFiles(t).Select(f => new CampaignChoice(Path.GetFileName(f), Path.GetExtension(f).ToLowerInvariant() switch { ".cam" => "Campaigns", ".tac" => "Tactical engagements (TE)", _ => "Training" }))
             .OrderBy(f => f.Kind, StringComparer.Ordinal).ThenBy(f => f.Name, StringComparer.OrdinalIgnoreCase).ToList();
@@ -167,10 +181,15 @@ public partial class MainWindow : AppWindow
         var t = _ws.Theater!; var db = _ws.Db(t);
         var reset = await Task.Run(() => db.Aircraft.Where(a => _ws.Editor.NeedsReapply(t.ModelsRoot, a.ModelId)).ToList());
         if (reset.Count == 0) { Banner.Visibility = Visibility.Collapsed; return; }
-        ShowBanner($"A BMS update removed your skins from: {string.Join(", ", reset.Select(a => a.Name))}.", "Restore skins", async () =>
+        ShowBanner($"BMS or another program changed the files of aircraft with added skins: {string.Join(", ", reset.Select(a => a.Name))}.", "Restore skins", async () =>
         {
-            if (await Run("Restoring skins…", () => Task.Run(() => { foreach (var a in reset) _ws.Editor.Reapply(t.ModelsRoot, a.ModelId, a.Name); }))) { Banner.Visibility = Visibility.Collapsed; Say("Skins restored to their slots."); }
-            await SkinsChanged(null);
+            var lost = new List<(Aircraft Aircraft, string Why)>(); Say("");
+            bool ok = await Run("Restoring skins…", () => Task.Run(() => { foreach (var a in reset) try { _ws.Editor.Reapply(t.ModelsRoot, a.ModelId, a.Name); } catch (CannotReapplyException e) { lost.Add((a, e.Message)); } }));
+            // Without this way out the aircraft could never be changed again.
+            if (ok && lost.Count > 0 && MessageBox.Show(this, "These skins cannot be restored:\n\n" + string.Join("\n", lost.Select(l => $"{l.Aircraft.Name}: {l.Why}")) + "\n\nDrop them from SkinLocker's list? You can then add skins to these aircraft again. No game files are deleted.", Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes)
+                if (await Run("Saving…", () => Task.Run(() => { foreach (var l in lost) _ws.Editor.Forget(t.ModelsRoot, l.Aircraft.ModelId, l.Aircraft.Name); }))) Say("Dropped the list of added skins.", UndoNewest);
+            if (ok && lost.Count == 0) Say("Skins restored to their slots.");
+            await SkinsChanged(null); await CheckForReset();
         });
     }
 
@@ -188,8 +207,12 @@ public partial class MainWindow : AppWindow
     {
         if (_updating || TheaterBox.SelectedItem is not Theater t || t == _ws.Theater) return;
         if (!MayLeaveCampaign()) { _updating = true; TheaterBox.SelectedItem = _ws.Theater; _updating = false; return; }
-        _ws.Theater = t; _ws.Settings.Theater = t.Name; _ws.SaveSettings();
-        await Run("Loading BMS data…", LoadTheater);
+        await Run("Loading BMS data…", async () =>
+        {
+            await Task.Run(() => _ws.Db(t)); // if this fails, the theater before stays open
+            _ws.Theater = t; _ws.Settings.Theater = t.Name; _ws.SaveSettings(); await LoadTheater();
+        });
+        _updating = true; TheaterBox.SelectedItem = _ws.Theater; _updating = false;
     }
 
     private void ShowTab(object s, RoutedEventArgs e)
@@ -206,7 +229,7 @@ public partial class MainWindow : AppWindow
     private void ShowAircraft()
     {
         if (_ws.Theater is not { } t) return;
-        var keep = (AircraftList.SelectedItem as AircraftRow)?.Aircraft.ModelId ?? _model?.Id ?? _ws.Settings.Aircraft;
+        var keep = (AircraftList.SelectedItem as AircraftRow)?.Aircraft.ModelId ?? _shown?.ModelId ?? _model?.Id ?? _ws.Settings.Aircraft;
         var rows = AircraftFamily.Group(_ws.Db(t).Aircraft).Where(x => BmsSkins.Core.Search.Matches(x.Aircraft.Name, Search.Text)).Select(x => new AircraftRow(x.Family, x.Aircraft, ModelFolder.ReadSetCount(t.ModelsRoot, x.Aircraft.ModelId))).ToList();
         var view = new System.Windows.Data.ListCollectionView(rows); view.GroupDescriptions!.Add(new System.Windows.Data.PropertyGroupDescription(nameof(AircraftRow.Family)));
         _updating = true; AircraftList.ItemsSource = view; AircraftList.SelectedItem = rows.FirstOrDefault(a => a.Aircraft.ModelId == keep); _updating = false;
@@ -218,8 +241,12 @@ public partial class MainWindow : AppWindow
 
     private async Task ShowModel(int select)
     {
-        if (AircraftList.SelectedItem is not AircraftRow { Aircraft: var a } || _ws.Theater == null) return;
-        int mine = ++_load; AircraftTitle.Text = a.Name; string? note; ModelFolder? m = null;
+        if (_ws.Theater == null) return;
+        if (((AircraftList.SelectedItem as AircraftRow)?.Aircraft ?? _shown) is not { } a)
+        {
+            _load++; _model = null; AircraftTitle.Text = ""; AircraftNote.Visibility = Visibility.Collapsed; await Sheet.Show(_ws, null, null, true); await Viewer.Show(_ws, null, 0); ShowActions(); ShowUse(); return;
+        }
+        _shown = a; int mine = ++_load; AircraftTitle.Text = a.Name; string? note; ModelFolder? m = null;
         try { m = await Task.Run(() => ModelFolder.Load(_ws.Theater.ModelsRoot, a.ModelId)); m.Label = a.Name; note = m.CannotEditReason ?? m.CannotAddReason; }
         catch (Exception e) when (e is IOException or InvalidDataException or System.Text.Json.JsonException) { note = e.Message; }
         if (mine != _load) return;
@@ -238,7 +265,7 @@ public partial class MainWindow : AppWindow
     {
         var t = Sheet.Current; bool ok = _model != null && _model.CannotEditReason == null; GiveButton.IsEnabled = ok && t is { Empty: false }; FolderOpenButton.IsEnabled = _model != null; ok &= !_running;
         bool hasEmpty = Sheet.Items.OfType<SkinTile>().Any(x => x.Empty);
-        AddButton.IsEnabled = ok && (_model!.CannotAddReason == null || hasEmpty); ReplaceButton.IsEnabled = ok && t != null; RemoveButton.IsEnabled = ok && t is { Empty: false } && _model!.SetCount > 1;
+        AddButton.IsEnabled = ok && (_model!.CannotAddReason == null || hasEmpty); ReplaceButton.IsEnabled = ok && t != null; RemoveButton.IsEnabled = ok && t is { Empty: false } && Sheet.Items.OfType<SkinTile>().Count(x => !x.Empty) > 1; // one has to take its place
     }
 
     /// <summary>Which squadrons of the open campaign file wear the selected skin, choices not saved included.</summary>
@@ -386,9 +413,9 @@ public partial class MainWindow : AppWindow
             var name = Model(q.Aircraft.ModelId) is { } m && skin >= 0 ? _ws.SkinName(_ws.Editor.StateOf(m), skin) : "";
             bool changed = _pending.ContainsKey(q.Offset); int differ = q.FlightsThatDiffer(q.Skin); var flights = $"{differ} flight{(differ == 1 ? "" : "s")}";
             var detail = changed ? (skin != q.Skin ? $" (was {No(q.Skin)})" : $" (+ {flights})") : differ > 0 ? $" ({flights} differ{(differ == 1 ? "s" : "")})" : name.Length > 0 ? "  " + name : "";
-            return new SquadronRow { Source = q, Team = _ws.Team(q.Team), Skin = skin, Changed = changed, SkinText = No(skin) + detail };
+            return new SquadronRow { Source = q, Team = _campaign.Team(q.Team), Skin = skin, Changed = changed, SkinText = No(skin) + detail };
         }).Where(r => BmsSkins.Core.Search.Matches($"{r.Number} {r.Team} {r.Aircraft} {r.SkinText}", SquadronFilter.Text));
-        Func<SquadronRow, IComparable> key = _sort.Column switch { "Squadron" => r => r.Number, "Side" => r => r.Team, "Skin" => r => r.Skin, "Flights" => r => r.Source.Flights.Count, _ => r => r.Aircraft };
+        Func<SquadronRow, IComparable> key = _sort.Column switch { "Squadron" => r => r.Number, "Team" => r => r.Team, "Skin" => r => r.Skin, "Flights" => r => r.Source.Flights.Count, _ => r => r.Aircraft };
         var list = (_sort.Down ? rows.OrderByDescending(key) : rows.OrderBy(key)).ThenBy(r => r.Aircraft).ThenBy(r => r.Number).ToList();
         _updating = true; SquadronList.ItemsSource = list; foreach (var r in list.Where(r => keep.Contains(r.Source.Offset))) SquadronList.SelectedItems.Add(r); _updating = false;
         int hidden = _campaign.Squadrons.Count - shown.Count;
@@ -503,8 +530,9 @@ public partial class MainWindow : AppWindow
 
     private void ShowHistory()
     {
-        HistoryList.ItemsSource = _ws.Store.List().Select(h => new HistoryRow(h, h.Manifest.When.ToString("g"), h.Manifest.Title, CleanupDialog.Text(BackupStore.SizeOf(h)), h.Manifest.Status switch { "undone" => "undone", _ => _ws.Store.CanUndo(h) ? "" : "cannot be undone" })).ToList();
-        var all = _ws.Store.List(); long size = all.Sum(BackupStore.SizeOf); BackupNote.Text = size > 0 ? $"Backups: {CleanupDialog.Text(size)}" : ""; CleanButton.IsEnabled = all.Any(h => BackupStore.Cleanable(h) > 0);
+        var all = _ws.Store.List();
+        HistoryList.ItemsSource = all.Select(h => new HistoryRow(h, h.Manifest.When.ToString("g"), h.Manifest.Title, CleanupDialog.Text(BackupStore.SizeOf(h)), h.Manifest.Status switch { "undone" => "undone", _ => _ws.Store.CanUndo(h, all) ? "" : "cannot be undone" })).ToList();
+        long size = all.Sum(BackupStore.SizeOf); BackupNote.Text = size > 0 ? $"Backups: {CleanupDialog.Text(size)}" : ""; CleanButton.IsEnabled = all.Any(h => BackupStore.Cleanable(h) > 0);
         ShowUndoButton();
     }
     private void HistorySelected(object s, SelectionChangedEventArgs e) => ShowUndoButton();

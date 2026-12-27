@@ -19,14 +19,27 @@ public sealed class GameInstall
         using var root = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Benchmark Sims");
         return root?.GetSubKeyNames().OrderByDescending(n => n, StringComparer.OrdinalIgnoreCase)
             .Select(n => { using var k = root.OpenSubKey(n); return k?.GetValue("baseDir") as string; })
-            .FirstOrDefault(d => d != null && IsBaseDir(d));
+            .Where(d => d != null && IsSupported(d)).OrderBy(d => IsNewer(d!) ? 1 : 0).FirstOrDefault();
     }
+
+    /// <summary>The version this program was made for and tested with.</summary>
+    public static readonly Version Made = new(4, 38);
+
+    /// <summary>Version of the game in a folder, such as 4.38, or null when it cannot be told.</summary>
+    public static Version? VersionOf(string dir)
+    {
+        var exe = Path.Combine(dir, "Bin", "x64", "Falcon BMS.exe"); if (!File.Exists(exe)) return null;
+        var v = System.Diagnostics.FileVersionInfo.GetVersionInfo(exe); return v.FileMajorPart > 0 ? new Version(v.FileMajorPart, v.FileMinorPart) : null;
+    }
+    public static bool IsSupported(string dir) => IsBaseDir(dir) && (VersionOf(dir) is not { } v || v >= Made);
+    public static bool IsNewer(string dir) => VersionOf(dir) > Made;
 
     public static bool IsBaseDir(string dir) => Directory.Exists(Path.Combine(dir, "Data", "TerrData", "Objects", "Models"));
 
     public static GameInstall Open(string baseDir)
     {
         if (!IsBaseDir(baseDir)) throw new DirectoryNotFoundException($"{baseDir} is not a Falcon BMS 4.38 folder.");
+        if (!IsSupported(baseDir)) throw new NotSupportedException($"{baseDir} holds Falcon BMS {VersionOf(baseDir)}. SkinLocker needs {Made} or newer.");
         var data = Path.Combine(baseDir, "Data");
         var list = new List<Theater>();
         var lst = Path.Combine(data, "TerrData", "TheaterDefinition", "theater.lst");

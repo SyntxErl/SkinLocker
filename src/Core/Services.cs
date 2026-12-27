@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace BmsSkins.Core;
@@ -13,11 +15,25 @@ public static class GameGuard
                 {
                     if (name != "Editor") return true;
                     // "Editor" is a common name; only the BMS one matters.
-                    try { if (p.MainModule?.FileName.Contains("BMS", StringComparison.OrdinalIgnoreCase) == true) return true; }
-                    catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+                    if (IsBmsEditor(PathOf(p.Id))) return true;
                 }
         return false;
     }
+
+    /// <summary>The BMS editor sits beside the game, whatever the user called the folder.</summary>
+    public static bool IsBmsEditor(string? path) => Path.GetDirectoryName(path) is { Length: > 0 } dir && File.Exists(Path.Combine(dir, "Falcon BMS.exe"));
+
+    // Unlike Process.MainModule this also works for programs run as administrator.
+    private static string? PathOf(int id)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        var h = OpenProcess(0x1000 /* query limited information */, false, id); if (h == IntPtr.Zero) return null;
+        try { var s = new StringBuilder(32768); int n = s.Capacity; return QueryFullProcessImageName(h, 0, s, ref n) ? s.ToString() : null; }
+        finally { CloseHandle(h); }
+    }
+    [DllImport("kernel32.dll")] private static extern IntPtr OpenProcess(int access, bool inherit, int id);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder name, ref int size);
+    [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
 
     public static void ThrowIfRunning()
     {
@@ -31,9 +47,11 @@ public static class TextureMatcher
     private static readonly (int Slot, Regex Words)[] Kinds =
     {
         // Normal first: "normal" contains "orm".
-        (2, new Regex("nrm|norm|_n$", RegexOptions.IgnoreCase)), (3, new Regex("emm|emis|glow|_e$", RegexOptions.IgnoreCase)),
-        (1, new Regex("armw|_arm|orm|rough|metal|rma", RegexOptions.IgnoreCase)), (0, new Regex("alb|diff|colou?r|_d$|_a$", RegexOptions.IgnoreCase)),
+        (2, Word("nrm|norm|_n$")), (3, Word("emm|emis|glow|_e$")),
+        (1, Word("armw|_arm|orm|rough|metal|rma")), (0, Word("alb|diff|colou?r|_d$|_a$")),
     };
+    // Invariant: in Turkish, "I" is not the capital of "i".
+    internal static Regex Word(string pattern) => new(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <returns>Texture of the base skin to source file. Files that fit nowhere, and second copies, are left out.</returns>
     public static Dictionary<string, string> Match(ModelFolder model, int baseSet, IEnumerable<string> paths)
