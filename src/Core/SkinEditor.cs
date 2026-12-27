@@ -1,0 +1,271 @@
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace BmsSkins.Core;
+
+/// <summary>Adds, replaces and removes skins. Slots are never renumbered, so squadrons keep the skin they had.</summary>
+public sealed class SkinEditor
+{
+    // Everything the app creates carries this mark; nothing without it is ever deleted or overwritten.
+    private static readonly Regex Mark = new("_bsi[0-9a-f]{8}(_[0-9]+)?$");
+    private readonly BackupStore _store;
+    private readonly string _statePath;
+    private readonly Action _guard;
+
+    /// <param name="guard">Throws when it is not safe to write, for example while BMS runs.</param>
+    public SkinEditor(BackupStore store, string statePath, Action? guard = null)
+    {
+        _store = store; _statePath = statePath; _guard = guard ?? (() => { });
+    }
+
+    public ModelState? StateOf(ModelFolder m) => Load(m.ModelsRoot, m.Id).Models.GetValueOrDefault(AppState.Key(m.ModelsRoot, m.Id));
+
+    // Each aircraft has its own file, so undoing a change to one never depends on changes to another.
+    private string FileFor(string modelsRoot, string id) =>
+        Path.Combine(Path.ChangeExtension(_statePath, null), id + "-" + Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(AppState.Key(modelsRoot, id))))[..8] + ".json");
+
+    private AppState Load(string modelsRoot, string id)
+    {
+        var own = FileFor(modelsRoot, id); if (File.Exists(own)) return AppState.Load(own);
+        // Earlier versions kept every aircraft in one file.
+        var key = AppState.Key(modelsRoot, id); var one = new AppState();
+        if (AppState.Load(_statePath).Models.TryGetValue(key, out var ms)) one.Models[key] = ms;
+        return one;
+    }
+
+    /// <summary>Adds a skin after the last one, or in the first emptied slot. Returns its 0-based slot.</summary>
+    /// <param name="files">Texture of the base skin (as named in Materials.mtl) to the DDS file that takes its place.</param>
+    public int Add(ModelFolder model, string name, int baseSet, IReadOnlyDictionary<string, string> files)
+    {
+        var (m, state, ms) = Open(model);
+        RequireFiles(files);
+        var empty = ms.Slots.Where(s => s.StandIn != null).OrderBy(s => s.Index).FirstOrDefault();
+        int target = empty?.Index ?? m.SetCount;
+        if (empty == null && m.CannotAddReason != null) throw new InvalidOperationException(m.CannotAddReason);
+        var tx = _store.Begin($"Add \"{name}\" to {m.Label} as skin {target + 1}");
+        Put(m, ms, target, name, null, Build(m, baseSet, files, tx));
+        Finish(m, state, ms, tx);
+        return target;
+    }
+
+    /// <summary>Gives a slot new textures. Textures not supplied stay as they are; the old files are not overwritten.</summary>
+    public void Replace(ModelFolder model, int set, string name, IReadOnlyDictionary<string, string> files)
+    {
+        var (m, state, ms) = Open(model);
+        RequireFiles(files);
+        CheckSlot(m, set);
+        var tx = _store.Begin($"Replace skin {set + 1} of {m.Label} with \"{name}\"");
+        Put(m, ms, set, name, null, Build(m, set, files, tx));
+        Finish(m, state, ms, tx);
+    }
+
+    /// <summary>Gives parts of an added skin, such as the pilot, their original materials back. The rest of the skin stays.</summary>
+    /// <param name="materials">Original material names, for example "PilotUS".</param>
+    public void Restore(ModelFolder model, int set, IReadOnlySet<string> materials)
+    {
+        var (m, state, ms) = Open(model);
+        CheckSlot(m, set);
+        var slot = ms.Slot(set) ?? throw new InvalidOperationException("Only skins added with this app can be restored.");
+        string Back(string n) => IsOurs(n) && materials.Contains(Mark.Replace(n, "")) && m.FindMaterial(Mark.Replace(n, "")) != null ? Mark.Replace(n, "") : n;
+        var groups = GroupsOf(m, set).ToDictionary(g => g.Key, g => g.Value.Select(Back).ToArray());
+        if (groups.All(g => g.Value.SequenceEqual(slot.Groups[g.Key]))) throw new InvalidOperationException("Nothing to restore.");
+        var tx = _store.Begin($"Restore {string.Join(", ", materials)} in skin {set + 1} of {m.Label}");
+        Put(m, ms, set, slot.Name, slot.StandIn, groups);
+        Finish(m, state, ms, tx);
+    }
+
+    /// <summary>
+    /// Takes a skin out without moving any other. The slot shows <paramref name="standIn"/> until reused, or goes
+    /// away when it is an added slot at the end that nothing uses.
+    /// </summary>
+    /// <param name="isUsed">Whether any known campaign file refers to a slot.</param>
+    /// <returns>True when the rotary got shorter, false when the slot stays as a stand-in.</returns>
+    public bool Remove(ModelFolder model, int set, int standIn, Func<int, bool> isUsed)
+    {
+        var (m, state, ms) = Open(model);
+        CheckSlot(m, set); CheckSlot(m, standIn);
+        if (m.SetCount == 1) throw new InvalidOperationException("An aircraft needs at least one skin.");
+        if (set == standIn) throw new InvalidOperationException("Select a different replacement skin.");
+        if (ms.Slot(set)?.StandIn != null) throw new InvalidOperationException("The slot is already empty.");
+        if (ms.Slot(standIn)?.StandIn != null) throw new InvalidOperationException("The replacement slot is empty.");
+        var tx = _store.Begin($"Remove skin {set + 1} of {m.Label}");
+        foreach (var e in ms.Slots.Where(s => s.StandIn == set).ToList())
+            Put(m, ms, e.Index, e.Name, standIn, GroupsOf(m, standIn));
+        Put(m, ms, set, "", standIn, GroupsOf(m, standIn));
+
+        int before = m.SetCount;
+        while (m.CannotAddReason == null && m.SetCount > ms.StockCount && ms.Slot(m.SetCount - 1)?.StandIn != null && !isUsed(m.SetCount - 1))
+        {
+            int last = m.SetCount - 1;
+            foreach (var l in m.Lods) l.Sets.RemoveAt(last);
+            ms.Slots.RemoveAll(s => s.Index == last);
+            m.ChangeCount(last);
+        }
+        Finish(m, state, ms, tx);
+        return m.SetCount < before;
+    }
+
+    /// <summary>True when the game files no longer contain what the app installed.</summary>
+    public bool NeedsReapply(string modelsRoot, string id)
+    {
+        if (!Load(modelsRoot, id).Models.TryGetValue(AppState.Key(modelsRoot, id), out var ms) || ms.Slots.Count == 0) return false;
+        try
+        {
+            var m = ModelFolder.Load(modelsRoot, id, Sizes(ms));
+            return m.SetCount != ms.Total || m.Lods.Any(l => l.Sets.Count != ms.Total)
+                || ms.Slots.Any(s => m.Lods.Any(l => !s.Groups.TryGetValue(Path.GetFileName(l.BmlPath), out var g) || !l.Sets[s.Index].SequenceEqual(g)))
+                || ms.Slots.SelectMany(s => s.Materials).Any(x => m.FindMaterial(ModelFolder.NameOf(x)) == null);
+        }
+        catch (Exception e) when (e is InvalidDataException or IOException) { return true; }
+    }
+
+    /// <summary>Puts the app's skins back in their old slots after a game update reset the files.</summary>
+    public void Reapply(string modelsRoot, string id, string? label = null)
+    {
+        _guard();
+        var state = Load(modelsRoot, id);
+        if (!state.Models.TryGetValue(AppState.Key(modelsRoot, id), out var ms) || ms.Slots.Count == 0) return;
+        var m = ModelFolder.Load(modelsRoot, id, Sizes(ms));
+        if (m.CannotEditReason != null) throw new InvalidOperationException(m.CannotEditReason);
+        int total = ms.Total;
+        bool counts = (m.SetCount == ms.StockCount || m.SetCount == total) && m.Lods.All(l => l.Sets.Count == ms.StockCount || l.Sets.Count == total);
+        if (!counts || m.Lods.Any(l => ms.Slots.Any(s => !s.Groups.ContainsKey(Path.GetFileName(l.BmlPath)))))
+            throw new InvalidOperationException("Restore failed: the update changed the stock skins of this aircraft. Add your skins again.");
+        var missing = ms.Slots.SelectMany(s => s.Materials).SelectMany(ModelFolder.TexturesIn).Select(t => t.File)
+            .FirstOrDefault(f => IsOurs(f) && !File.Exists(m.FullPath(f)));
+        if (missing != null) throw new FileNotFoundException($"{missing} is missing. Restore failed. Add the skins again.");
+        if (total > ms.StockCount && m.CannotAddReason != null) throw new InvalidOperationException(m.CannotAddReason);
+
+        var tx = _store.Begin($"Restore skins of {label ?? id} after an update");
+        foreach (var l in m.Lods)
+        {
+            l.Sets.RemoveRange(ms.StockCount, l.Sets.Count - ms.StockCount);
+            foreach (var s in ms.Slots.OrderBy(s => s.Index)) SetGroup(l, s.Index, s.Groups[Path.GetFileName(l.BmlPath)]);
+        }
+        foreach (var mat in ms.Slots.SelectMany(s => s.Materials))
+            if (m.FindMaterial(ModelFolder.NameOf(mat)) == null) m.Materials.Add(mat.DeepClone());
+        m.ChangeCount(total);
+        Finish(m, state, ms, tx);
+    }
+
+    // ---- internals ----
+
+    private (ModelFolder, AppState, ModelState) Open(ModelFolder model)
+    {
+        _guard();
+        // Always start from what is on disk now, not from what the screen was showing.
+        if (NeedsReapply(model.ModelsRoot, model.Id))
+            throw new InvalidOperationException("A BMS update removed your skins from this aircraft. Restore them first.");
+        var m = ModelFolder.Load(model.ModelsRoot, model.Id);
+        m.Label = model.Label;
+        if (m.CannotEditReason != null) throw new InvalidOperationException(m.CannotEditReason);
+        var state = Load(m.ModelsRoot, m.Id);
+        var key = AppState.Key(m.ModelsRoot, m.Id);
+        if (!state.Models.TryGetValue(key, out var ms)) state.Models[key] = ms = new ModelState();
+        if (ms.Slots.Count == 0) ms.StockCount = m.SetCount;
+        return (m, state, ms);
+    }
+
+    private static void RequireFiles(IReadOnlyDictionary<string, string> files)
+    {
+        if (files.Count == 0) throw new InvalidOperationException("Select at least one texture.");
+    }
+
+    private static void CheckSlot(ModelFolder m, int set)
+    {
+        if (set < 0 || set >= m.SetCount) throw new ArgumentOutOfRangeException(nameof(set), "Invalid skin number.");
+    }
+
+    private static Dictionary<string, int> Sizes(ModelState ms) => ms.Slots.SelectMany(s => s.Groups)
+        .GroupBy(g => g.Key).ToDictionary(g => g.Key, g => g.First().Value.Length, StringComparer.OrdinalIgnoreCase);
+
+    private static bool IsOurs(string nameOrFile) => Mark.IsMatch(Path.GetFileNameWithoutExtension(nameOrFile));
+
+    private static Dictionary<string, string[]> GroupsOf(ModelFolder m, int set) =>
+        m.Lods.ToDictionary(l => Path.GetFileName(l.BmlPath), l => l.Sets[set]);
+
+    /// <summary>Clones the materials of a skin that use a supplied texture; all others are shared with the base.</summary>
+    private static Dictionary<string, string[]> Build(ModelFolder m, int baseSet, IReadOnlyDictionary<string, string> files, FileTransaction tx)
+    {
+        CheckSlot(m, baseSet);
+        var id = "_bsi" + Guid.NewGuid().ToString("N")[..8];
+        var newFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var copied = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (file, source) in files)
+        {
+            if (copied.TryGetValue(Path.GetFullPath(source), out var same)) { newFiles[file] = same; continue; } // one file for two places
+            var stem = Mark.Replace(Path.GetFileNameWithoutExtension(file), "") + id;
+            var name = stem + ".dds";
+            for (int i = 2; newFiles.ContainsValue(name); i++) name = $"{stem}_{i}.dds";
+            newFiles[file] = name;
+            tx.CopyIn(source, Path.Combine(m.Dir, name));
+            copied[Path.GetFullPath(source)] = name;
+        }
+        var renamed = new Dictionary<string, string>();
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var old in m.MaterialsOf(baseSet).ToList())
+        {
+            var mat = m.FindMaterial(old);
+            if (!ModelFolder.TexturesIn(mat).Any(t => newFiles.ContainsKey(t.File))) continue;
+            var copy = mat!.DeepClone();
+            foreach (var t in ModelFolder.TexturesIn(copy).ToList())
+                if (newFiles.TryGetValue(t.File, out var f)) { used.Add(t.File); t.Node["File"] = f; }
+            var stem = Mark.Replace(old, "") + id;
+            var name = stem;
+            for (int i = 2; renamed.ContainsValue(name); i++) name = $"{stem}_{i}";
+            copy["Name"] = name;
+            renamed[old] = name;
+            m.Materials.Add(copy);
+        }
+        var unknown = newFiles.Keys.FirstOrDefault(f => !used.Contains(f));
+        if (unknown != null) throw new InvalidOperationException($"{unknown} is not a texture of the base skin.");
+        return m.Lods.ToDictionary(l => Path.GetFileName(l.BmlPath), l => l.Sets[baseSet].Select(n => renamed.GetValueOrDefault(n, n)).ToArray());
+    }
+
+    private static void SetGroup(Lod l, int index, string[] group)
+    {
+        if (index == l.Sets.Count) l.Sets.Add(group);
+        else l.Sets[index] = group;
+    }
+
+    private static void Put(ModelFolder m, ModelState ms, int index, string name, int? standIn, Dictionary<string, string[]> groups)
+    {
+        foreach (var l in m.Lods) SetGroup(l, index, groups[Path.GetFileName(l.BmlPath)]);
+        if (index == m.SetCount) m.ChangeCount(index + 1);
+        ms.Slots.RemoveAll(s => s.Index == index);
+        ms.Slots.Add(new SlotState { Index = index, Name = name, StandIn = standIn, Groups = groups });
+        // Empty slots that show this one must show its new textures too.
+        if (standIn == null)
+            foreach (var e in ms.Slots.Where(s => s.StandIn == index))
+            {
+                e.Groups = groups;
+                foreach (var l in m.Lods) SetGroup(l, e.Index, groups[Path.GetFileName(l.BmlPath)]);
+            }
+    }
+
+    private void Finish(ModelFolder m, AppState state, ModelState ms, FileTransaction tx)
+    {
+        // Drop our own materials and textures that no skin uses any more.
+        var inUse = m.Lods.SelectMany(l => l.Sets).SelectMany(s => s).ToHashSet();
+        var dead = m.Materials.Where(x => IsOurs(ModelFolder.NameOf(x)) && !inUse.Contains(ModelFolder.NameOf(x))).ToList();
+        foreach (var d in dead) m.Materials.Remove(d);
+        var live = m.Materials.SelectMany(ModelFolder.TexturesIn).Select(t => t.File).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var f in dead.SelectMany(ModelFolder.TexturesIn).Select(t => t.File).Distinct(StringComparer.OrdinalIgnoreCase))
+            if (IsOurs(f) && !live.Contains(f) && File.Exists(m.FullPath(f))) tx.MoveOut(m.FullPath(f));
+
+        foreach (var s in ms.Slots)
+            s.Materials = s.Groups.Values.SelectMany(g => g).Distinct().Where(IsOurs).Select(n => m.FindMaterial(n)!.DeepClone()).ToList();
+        ms.Slots.Sort((a, b) => a.Index.CompareTo(b.Index));
+
+        // BMS stops on purpose if these disagree, so check before anything is written.
+        foreach (var l in m.Lods)
+            if (l.Sets.Count != m.SetCount || l.Sets.Any(s => s.Length != l.Sets[0].Length))
+                throw new InvalidOperationException("Internal check failed: material lists do not match. No files were changed.");
+
+        tx.Write(m.MaterialsPath, m.MaterialsBytes());
+        foreach (var l in m.Lods) tx.Write(l.MtiPath, ModelFolder.MtiBytes(l));
+        tx.Write(m.ParentPath, m.ParentBytes());
+        tx.Write(FileFor(m.ModelsRoot, m.Id), state.ToBytes());
+        tx.Commit();
+    }
+}

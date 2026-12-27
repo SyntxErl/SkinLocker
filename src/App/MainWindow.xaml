@@ -1,0 +1,95 @@
+<local:AppWindow x:Class="BmsSkinInstaller.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:BmsSkinInstaller"
+        Title="BMS Skin Installer" Width="1280" Height="800" MinWidth="900" MinHeight="480" WindowStartupLocation="CenterScreen">
+  <Grid>
+    <DockPanel x:Name="Root">
+      <DockPanel DockPanel.Dock="Top" Background="{StaticResource Surround}">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="0,3,6,3">
+          <ComboBox x:Name="TheaterBox" MinWidth="110" DisplayMemberPath="Name" SelectionChanged="TheaterChanged" ToolTip="Theater" AutomationProperties.Name="Theater"/>
+          <Button x:Name="FolderButton" Margin="4,0,0,0" Click="PickFolder" ToolTip="Change the BMS folder"><TextBlock x:Name="FolderText" Text="Choose BMS folder…" MaxWidth="300" TextTrimming="CharacterEllipsis"/></Button>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal">
+          <RadioButton x:Name="TabSkins" Content="Skins" Style="{StaticResource PageTab}" Checked="ShowTab"/>
+          <RadioButton x:Name="TabCampaign" Content="Squadrons" Style="{StaticResource PageTab}" Checked="ShowTab"/>
+          <RadioButton x:Name="TabHistory" Content="History" Style="{StaticResource PageTab}" Checked="ShowTab"/>
+        </StackPanel>
+      </DockPanel>
+      <DockPanel DockPanel.Dock="Bottom" Background="{StaticResource Surround}" Height="31" LastChildFill="False">
+        <TextBlock x:Name="StatusText" VerticalAlignment="Center" Margin="10,0,10,0" AutomationProperties.LiveSetting="Polite"/><Button x:Name="StatusUndo" Content="Undo" Click="UndoStatus" VerticalAlignment="Center" ToolTip="Ctrl+Z" Visibility="Collapsed"/><Button x:Name="StatusNext" Content="Assign to squadron…" Click="GiveToSquadrons" VerticalAlignment="Center" Margin="4,0,0,0" Visibility="Collapsed"/>
+      </DockPanel>
+      <TextBlock x:Name="GameNote" DockPanel.Dock="Top" Background="{StaticResource Selected}" Padding="10,6" TextWrapping="Wrap" Visibility="Collapsed" Text="Falcon BMS is running. Close it to save or change files."/>
+      <DockPanel x:Name="Banner" DockPanel.Dock="Top" Background="{StaticResource Selected}" Visibility="Collapsed">
+        <Button x:Name="BannerButton" DockPanel.Dock="Right" Margin="8,4" Click="BannerAction"/><TextBlock x:Name="BannerText" TextWrapping="Wrap" VerticalAlignment="Center" Margin="10,4"/>
+      </DockPanel>
+
+      <Grid Margin="8">
+        <Grid x:Name="SkinsPage">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="190" MinWidth="120"/><ColumnDefinition Width="8"/><ColumnDefinition Width="*" MinWidth="190"/><ColumnDefinition Width="8"/><ColumnDefinition Width="1.05*" MinWidth="260"/></Grid.ColumnDefinitions>
+          <DockPanel>
+            <TextBox x:Name="Search" DockPanel.Dock="Top" Tag="Search aircraft" ToolTip="Ctrl+F" TextChanged="SearchChanged" PreviewKeyDown="SearchKey" Margin="0,0,0,6" AutomationProperties.Name="Find aircraft"/>
+            <Grid><ListBox x:Name="AircraftList" SelectionChanged="AircraftChanged" ScrollViewer.CanContentScroll="False" AutomationProperties.Name="Aircraft">
+              <ListBox.GroupStyle><GroupStyle><GroupStyle.HeaderTemplate><DataTemplate><TextBlock Text="{Binding Name}" Foreground="{StaticResource Dim}" FontWeight="SemiBold" Margin="8,10,0,3"/></DataTemplate></GroupStyle.HeaderTemplate></GroupStyle></ListBox.GroupStyle>
+              <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}"><Setter Property="AutomationProperties.Name" Value="{Binding Aircraft.Name}"/></Style></ListBox.ItemContainerStyle>
+              <ListBox.ItemTemplate><DataTemplate><DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Foreground="{StaticResource Dim}" Margin="6,0,0,0"/><TextBlock Text="{Binding Aircraft.Name}" TextTrimming="CharacterEllipsis"/></DockPanel></DataTemplate></ListBox.ItemTemplate></ListBox>
+              <TextBlock x:Name="AircraftHint" HorizontalAlignment="Center" Margin="8,40,8,0" TextWrapping="Wrap" IsHitTestVisible="False"/></Grid>
+          </DockPanel>
+          <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="Transparent"/>
+          <DockPanel Grid.Column="2">
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Slider x:Name="SizeSlider" Width="100" Margin="8,0,24,0" Minimum="90" Maximum="480" Value="156" ToolTip="Thumbnail size (Ctrl + mouse wheel)" AutomationProperties.Name="Thumbnail size"/><Button x:Name="AddButton" Content="Add…" Click="AddSkin" ToolTip="Add a new skin. You can also drop DDS files, a folder or a zip here"/><Button x:Name="ReplaceButton" Content="Replace…" Click="ReplaceSkin" Margin="4,0,0,0"/><Button x:Name="RemoveButton" Content="Remove…" ToolTip="Delete" Click="RemoveSkin" Margin="14,0,0,0"/></StackPanel>
+              <TextBlock x:Name="AircraftTitle" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            </DockPanel>
+            <TextBlock x:Name="AircraftNote" DockPanel.Dock="Top" TextWrapping="Wrap" Margin="0,0,0,6" Visibility="Collapsed"/>
+            <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+              <Button x:Name="GiveButton" DockPanel.Dock="Right" Content="Assign to squadron…" Click="GiveToSquadrons" Margin="4,0,0,0"/>
+              <Button x:Name="FolderOpenButton" DockPanel.Dock="Right" Content="Open texture folder" Click="OpenTextureFolder" ToolTip="Open this aircraft's texture folder in Windows Explorer"/>
+              <TextBlock x:Name="UseNote" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Dim}"/>
+            </DockPanel>
+            <local:SkinSheet x:Name="Sheet" TileWidth="{Binding Value, ElementName=SizeSlider}" AllowDrop="True" Drop="SheetDrop" DragOver="SheetDragOver" SelectionChanged="SkinSelected" AutomationProperties.Name="Skins"/>
+          </DockPanel>
+          <GridSplitter Grid.Column="3" HorizontalAlignment="Stretch" Background="Transparent"/>
+          <local:TextureView x:Name="Viewer" Grid.Column="4"/>
+        </Grid>
+
+        <Grid x:Name="CampaignPage" Visibility="Collapsed">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="360"/><ColumnDefinition Width="8"/><ColumnDefinition Width="*" MinWidth="190"/></Grid.ColumnDefinitions>
+          <DockPanel>
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+              <Button DockPanel.Dock="Right" Content="Open…" Click="OpenCampaign" Margin="4,0,0,0" ToolTip="Open another campaign file (Ctrl+O)"/>
+              <TextBox x:Name="SquadronFilter" DockPanel.Dock="Right" Width="150" Tag="Filter squadrons" TextChanged="FilterChanged" PreviewKeyDown="SearchKey" Margin="4,0,0,0" AutomationProperties.Name="Filter squadrons"/>
+              <ComboBox x:Name="FileBox" SelectionChanged="FileChanged" DropDownOpened="ShowSelectedFile" ScrollViewer.CanContentScroll="False" MaxDropDownHeight="520" AutomationProperties.Name="Campaign file">
+                <ComboBox.GroupStyle><GroupStyle><GroupStyle.HeaderTemplate><DataTemplate><TextBlock Text="{Binding Name}" Foreground="{StaticResource Dim}" FontWeight="SemiBold" Margin="7,8,0,3"/></DataTemplate></GroupStyle.HeaderTemplate></GroupStyle></ComboBox.GroupStyle>
+                <ComboBox.ItemContainerStyle><Style TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}"><Setter Property="AutomationProperties.Name" Value="{Binding Name}"/></Style></ComboBox.ItemContainerStyle>
+                <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}"/></DataTemplate></ComboBox.ItemTemplate></ComboBox>
+            </DockPanel>
+            <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+              <Button x:Name="SaveCampaign" DockPanel.Dock="Right" Content="Save" ToolTip="Ctrl+S" MinWidth="70" Style="{StaticResource Default}" Click="SaveCampaignFile" Margin="4,0,0,0"/>
+              <Button x:Name="RevertCampaign" DockPanel.Dock="Right" Content="Discard" Click="DiscardCampaign"/>
+              <TextBlock x:Name="CampaignNote" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Dim}"/>
+            </DockPanel>
+            <Grid><ListView x:Name="SquadronList" SelectionMode="Extended" SelectionChanged="SquadronsChanged" MouseDoubleClick="SquadronDoubleClick" GridViewColumnHeader.Click="SortSquadrons" AutomationProperties.Name="Squadrons">
+              <ListView.ItemContainerStyle><Style TargetType="ListViewItem" BasedOn="{StaticResource {x:Type ListViewItem}}"><Setter Property="AutomationProperties.Name" Value="{Binding Label}"/></Style></ListView.ItemContainerStyle>
+              <ListView.View><GridView>
+                <GridViewColumn Header="Squadron" Width="76" DisplayMemberBinding="{Binding Number}"/><GridViewColumn Header="Team" Width="96" DisplayMemberBinding="{Binding Team}"/><GridViewColumn Header="Aircraft" Width="150" DisplayMemberBinding="{Binding Aircraft}"/>
+                <GridViewColumn Header="Flights" Width="60" DisplayMemberBinding="{Binding Flights}"/><GridViewColumn Header="Skin" Width="210"><GridViewColumn.CellTemplate><DataTemplate><StackPanel Orientation="Horizontal"><Border Background="{StaticResource Backdrop}" Width="52" Height="34"><Image Source="{Binding Image}" Stretch="Uniform" Margin="1" RenderOptions.BitmapScalingMode="HighQuality"/></Border><TextBlock Text="{Binding SkinText}" FontWeight="{Binding Weight}" VerticalAlignment="Center" Margin="8,0,0,0"/></StackPanel></DataTemplate></GridViewColumn.CellTemplate></GridViewColumn>
+              </GridView></ListView.View></ListView>
+              <TextBlock x:Name="SquadronHint" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" IsHitTestVisible="False"/></Grid>
+          </DockPanel>
+          <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="Transparent"/>
+          <DockPanel Grid.Column="2">
+            <DockPanel DockPanel.Dock="Top" Height="25" Margin="0,0,0,6"><Slider DockPanel.Dock="Right" Width="100" Margin="8,0,0,0" Minimum="90" Maximum="480" Value="{Binding Value, ElementName=SizeSlider}" ToolTip="Thumbnail size (Ctrl + mouse wheel)" AutomationProperties.Name="Thumbnail size"/>
+              <TextBlock x:Name="PickTitle" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/></DockPanel>
+            <local:SkinSheet x:Name="PickSheet" TileWidth="{Binding Value, ElementName=SizeSlider}" SelectionChanged="SkinPicked" PreviewMouseLeftButtonDown="PickMouseDown" PreviewMouseRightButtonDown="PickRightClick" MouseDoubleClick="PickDoubleClick" AutomationProperties.Name="Skins to choose from"/>
+          </DockPanel>
+        </Grid>
+
+        <DockPanel x:Name="HistoryPage" Visibility="Collapsed">
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6"><TextBlock x:Name="BackupNote" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="{StaticResource Dim}"/><StackPanel Orientation="Horizontal"><Button x:Name="UndoButton" Content="Undo" MinWidth="70" Click="UndoSelected"/><Button Content="Open backup folder" Click="OpenBackups" Margin="4,0,0,0"/><Button x:Name="CleanButton" Content="Clean up…" Click="CleanUp" Margin="4,0,0,0" ToolTip="Delete old backups to free disk space"/></StackPanel></DockPanel>
+          <ListView x:Name="HistoryList" SelectionMode="Single" SelectionChanged="HistorySelected" AutomationProperties.Name="Changes"><ListView.View><GridView>
+            <GridViewColumn Header="Date" Width="150" DisplayMemberBinding="{Binding When}"/><GridViewColumn Header="Change" Width="560" DisplayMemberBinding="{Binding Title}"/><GridViewColumn Header="Backup" Width="80" DisplayMemberBinding="{Binding Size}"/><GridViewColumn Header="Status" Width="130" DisplayMemberBinding="{Binding State}"/>
+          </GridView></ListView.View></ListView>
+        </DockPanel>
+      </Grid>
+    </DockPanel>
+    <Border x:Name="Busy" Background="#80000000" Visibility="Collapsed"><Border Background="{StaticResource Control}" Padding="18,12" HorizontalAlignment="Center" VerticalAlignment="Center"><StackPanel MinWidth="220"><TextBlock x:Name="BusyText" Margin="0,0,0,8"/><ProgressBar IsIndeterminate="True"/></StackPanel></Border></Border>
+  </Grid>
+</local:AppWindow>
