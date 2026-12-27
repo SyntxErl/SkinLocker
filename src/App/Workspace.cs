@@ -34,14 +34,15 @@ public sealed class Workspace
     public GameInstall? Game { get; private set; }
     public Theater? Theater { get; set; }
 
-    public Workspace(string dataDir, string? baseDir)
+    public Workspace(DataFolder data, string? baseDir)
     {
+        var dataDir = data.Path;
         Directory.CreateDirectory(dataDir);
         _settingsPath = Path.Combine(dataDir, "settings.json");
         try { Settings = File.Exists(_settingsPath) ? JsonSerializer.Deserialize<Settings>(File.ReadAllText(_settingsPath)) ?? new() : new(); }
         catch (JsonException) { Settings = new(); }
         Scratch = Path.Combine(dataDir, "unpacked"); ClearScratch();
-        Store = new BackupStore(Path.Combine(dataDir, "backups"));
+        Store = new BackupStore(Path.Combine(dataDir, "backups"), data.Former);
         Editor = new SkinEditor(Store, Path.Combine(dataDir, "skins.json"), GameGuard.ThrowIfRunning);
         var dir = baseDir ?? Settings.BaseDir ?? GameInstall.FindBaseDir();
         if (dir != null && GameInstall.IsBaseDir(dir)) OpenGame(dir);

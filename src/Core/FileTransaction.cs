@@ -33,9 +33,12 @@ public sealed class BackupStore
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     public string Root { get; }
 
-    public BackupStore(string root)
+    /// <summary>The data folder's earlier path, when it has moved. Records made before the move name files there.</summary>
+    private readonly string? _former;
+
+    public BackupStore(string root, string? formerDataFolder = null)
     {
-        Root = root;
+        Root = root; _former = formerDataFolder?.TrimEnd('\\') + '\\';
         Directory.CreateDirectory(root);
     }
 
@@ -56,12 +59,17 @@ public sealed class BackupStore
             try
             {
                 var m = JsonSerializer.Deserialize<BackupManifest>(File.ReadAllText(file));
-                if (m != null) found.Add(new BackupEntry(dir, m));
+                if (m == null) continue;
+                foreach (var c in m.Changes) c.Path = Current(c.Path);
+                found.Add(new BackupEntry(dir, m));
             }
             catch (JsonException) { /* unreadable record: leave its folder alone */ }
         }
         return found;
     }
+
+    private string Current(string path) => _former is { Length: > 1 } f && path.StartsWith(f, StringComparison.OrdinalIgnoreCase)
+        ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(Root))!, path[f.Length..]) : path;
 
     /// <summary>The entry and every newer one that touches the same files, newest first: what has to be undone together.</summary>
     public IReadOnlyList<BackupEntry> UndoChain(BackupEntry entry)

@@ -25,7 +25,7 @@ Close Falcon BMS before you change anything.
 
 ## Files
 
-Backups, settings and the list of added skins are in `%LOCALAPPDATA%\BmsSkinInstaller`. The folder has the former name of the program. Keep it: undo and restoring skins depend on it. **History > Clean up** deletes old backups.
+Backups, settings and the list of added skins are in `%LOCALAPPDATA%\SkinLocker`. Keep this folder: undo and restoring skins depend on it. **History > Clean up** deletes old backups.
 
 ## Shortcuts
 
