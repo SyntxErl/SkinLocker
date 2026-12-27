@@ -1,5 +1,5 @@
-<local:AppWindow x:Class="BmsSkinInstaller.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:BmsSkinInstaller"
-        Title="BMS Skin Installer" Width="1280" Height="800" MinWidth="900" MinHeight="480" WindowStartupLocation="CenterScreen">
+<local:AppWindow x:Class="SkinLocker.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:SkinLocker"
+        Title="SkinLocker" Width="1280" Height="800" MinWidth="900" MinHeight="480" WindowStartupLocation="CenterScreen">
   <Grid>
     <DockPanel x:Name="Root">
       <DockPanel DockPanel.Dock="Top" Background="{StaticResource Surround}">

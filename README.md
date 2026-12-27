@@ -1,4 +1,4 @@
-# BMS Skin Installer
+# SkinLocker
 
 Adds aircraft skins to Falcon BMS 4.38 without overwriting the existing ones, and assigns them to squadrons in campaigns, TEs and training missions.
 
@@ -13,7 +13,7 @@ Adds aircraft skins to Falcon BMS 4.38 without overwriting the existing ones, an
 ## Install
 
 1. Install the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) (x64).
-2. Download `BmsSkinInstaller.exe` from [Releases](../../releases) and run it.
+2. Download `SkinLocker.exe` from [Releases](../../releases) and run it.
 
 Close Falcon BMS before you change anything.
 
@@ -25,7 +25,7 @@ Close Falcon BMS before you change anything.
 
 ## Files
 
-Backups, settings and the list of added skins are in `%LOCALAPPDATA%\BmsSkinInstaller`. Keep this folder: undo and restoring skins depend on it. **History > Clean up** deletes old backups.
+Backups, settings and the list of added skins are in `%LOCALAPPDATA%\BmsSkinInstaller`. The folder has the former name of the program. Keep it: undo and restoring skins depend on it. **History > Clean up** deletes old backups.
 
 ## Shortcuts
 

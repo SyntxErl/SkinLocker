@@ -8,7 +8,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using BmsSkins.Core;
 using Microsoft.Win32;
-namespace BmsSkinInstaller;
+namespace SkinLocker;
 
 public sealed record AircraftRow(string Family, Aircraft Aircraft, int Count);
 public sealed record CampaignChoice(string Name, string Kind);
@@ -401,7 +401,7 @@ public partial class MainWindow : AppWindow
     private void ShowUnsaved()
     {
         TabCampaign.Content = _pending.Count > 0 ? $"Squadrons ({_pending.Count} unsaved)" : "Squadrons";
-        Title = _campaign != null ? $"{Path.GetFileName(_campaign.Path)}{(_pending.Count > 0 ? "*" : "")} - BMS Skin Installer" : "BMS Skin Installer";
+        Title = _campaign != null ? $"{Path.GetFileName(_campaign.Path)}{(_pending.Count > 0 ? "*" : "")} - SkinLocker" : "SkinLocker";
     }
 
     private void ShowSortArrow()
@@ -541,7 +541,7 @@ public partial class MainWindow : AppWindow
         }))) return;
         var text = chain.Count > 1 ? $"Undo {chain.Count} changes? Newer changes depend on the selected one.\n\n" + string.Join("\n", chain.Select(c => c.Manifest.Title)) : $"Undo this change?\n\n{entry.Manifest.Title}";
         if (stranded.Count > 0) text += "\n\nThis removes a skin that is assigned to these squadrons. BMS will use skin 1 for them:\n\n" + string.Join("\n", stranded.Take(10)) + (stranded.Count > 10 ? $"\nand {stranded.Count - 10} more files" : "");
-        if ((ask || chain.Count > 1 || stranded.Count > 0) && MessageBox.Show(this, text, "BMS Skin Installer", MessageBoxButton.YesNo, stranded.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Question, stranded.Count > 0 ? MessageBoxResult.No : MessageBoxResult.Yes) != MessageBoxResult.Yes) return;
+        if ((ask || chain.Count > 1 || stranded.Count > 0) && MessageBox.Show(this, text, "SkinLocker", MessageBoxButton.YesNo, stranded.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Question, stranded.Count > 0 ? MessageBoxResult.No : MessageBoxResult.Yes) != MessageBoxResult.Yes) return;
         // Choices for squadrons only have to go when this rewrites the very file they are for.
         bool reopen = _campaign != null && chain.Any(c => c.Manifest.Changes.Any(x => string.Equals(x.Path, _campaign.Path, StringComparison.OrdinalIgnoreCase)));
         if (reopen && !MayLeaveCampaign()) return;

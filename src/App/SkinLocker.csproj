@@ -5,11 +5,11 @@
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <RootNamespace>BmsSkinInstaller</RootNamespace>
+    <RootNamespace>SkinLocker</RootNamespace>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
-    <AssemblyTitle>BMS Skin Installer</AssemblyTitle>
-    <Product>BMS Skin Installer</Product>
-    <Version>1.0.0</Version>
+    <AssemblyTitle>SkinLocker</AssemblyTitle>
+    <Product>SkinLocker</Product>
+    <Version>1.0.1</Version>
     <Authors>SyntxErl</Authors>
     <Copyright>Copyright (C) 2026 SyntxErl. GPL-3.0</Copyright>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>

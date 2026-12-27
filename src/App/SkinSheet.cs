@@ -5,7 +5,7 @@ using System.Windows.Data;
 using System.Windows.Markup;
 using System.Windows.Media;
 using BmsSkins.Core;
-namespace BmsSkinInstaller;
+namespace SkinLocker;
 
 /// <summary>One slot of the rotary on a contact sheet.</summary>
 public sealed class SkinTile : INotifyPropertyChanged

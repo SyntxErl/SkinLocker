@@ -5,7 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using BmsSkins.Core;
 using Microsoft.Win32;
-namespace BmsSkinInstaller;
+namespace SkinLocker;
 
 /// <summary>Chooses the textures for a new or replaced skin.</summary>
 public sealed class SkinDialog : AppWindow

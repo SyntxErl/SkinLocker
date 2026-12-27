@@ -4,7 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using BmsSkins.Core;
-namespace BmsSkinInstaller;
+namespace SkinLocker;
 
 /// <summary>Zoomable view of a skin's textures. Going to another skin keeps the texture and the zoom, for comparing.</summary>
 public sealed class TextureView : DockPanel

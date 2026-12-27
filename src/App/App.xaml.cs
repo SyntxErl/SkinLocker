@@ -1,6 +1,6 @@
 using System.Windows;
 using BmsSkins.Core;
-namespace BmsSkinInstaller;
+namespace SkinLocker;
 
 public partial class App : Application
 {
@@ -20,10 +20,11 @@ bool keys = System.Windows.Input.InputManager.Current.MostRecentInputDevice is S
     private void OnStartup(object sender, StartupEventArgs e)
     {
         string? Arg(string n) { int i = Array.IndexOf(e.Args, n); return i >= 0 && i + 1 < e.Args.Length ? e.Args[i + 1] : null; }
+        // The folder and the lock keep the name of version 1.0.0, so existing backups stay in use and both versions never run together.
         var data = Arg("--data") ?? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BmsSkinInstaller");
         _single = new Mutex(true, "BmsSkinInstaller-" + data.ToLowerInvariant().GetHashCodeStable(), out var first);
-        if (!first) { MessageBox.Show("BMS Skin Installer is already open."); Shutdown(); return; }
-        DispatcherUnhandledException += (_, x) => { MessageBox.Show(x.Exception.Message, "BMS Skin Installer", MessageBoxButton.OK, MessageBoxImage.Warning); x.Handled = true; };
+        if (!first) { MessageBox.Show("SkinLocker is already open."); Shutdown(); return; }
+        DispatcherUnhandledException += (_, x) => { MessageBox.Show(x.Exception.Message, "SkinLocker", MessageBoxButton.OK, MessageBoxImage.Warning); x.Handled = true; };
         new MainWindow(new Workspace(data, Arg("--base"))).Show();
     }
 }

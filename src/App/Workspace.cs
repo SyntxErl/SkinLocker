@@ -5,7 +5,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using BmsSkins.Core;
-namespace BmsSkinInstaller;
+namespace SkinLocker;
 
 /// <param name="File">The texture it was made for. If the skin no longer uses it, the choice no longer applies.</param>
 public sealed record SkinThumbnail(TextureCrop Crop, string File);

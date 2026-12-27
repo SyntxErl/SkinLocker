@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
-namespace BmsSkinInstaller;
+namespace SkinLocker;
 
 /// <summary>Window with the shared look and a title bar that matches it.</summary>
 public class AppWindow : Window
