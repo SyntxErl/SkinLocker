@@ -280,7 +280,10 @@ public sealed class FileTransaction
 
     private string NextBackup(string path) => $"{_next++:000}-{Path.GetFileName(path)}";
 
-    public void Commit()
+    public void Commit() => Commit(null);
+
+    /// <param name="beforeSwap">Last chance to stop: throws when the game files must stay as they are.</param>
+    public void Commit(Action? beforeSwap)
     {
         if (_steps.Count == 0) return;
         _store.RequireRecovered(_steps.Select(s => s.Change));
@@ -306,11 +309,12 @@ public sealed class FileTransaction
                 File.Copy(c.Path, saved + ".part", true);
                 File.Move(saved + ".part", saved);
             }
+            beforeSwap?.Invoke();
             foreach (var (c, _, _) in _steps)
             {
                 BackupStore.Unlock(c.Path);
-                if (c.Kind == ChangeKind.Remove) File.Delete(c.Path);
-                else File.Move(c.Path + TempSuffix, c.Path, true);
+                if (c.Kind == ChangeKind.Remove) WhenFree(() => File.Delete(c.Path));
+                else WhenFree(() => File.Move(c.Path + TempSuffix, c.Path, true));
             }
             _manifest.Status = "done";
             BackupStore.SaveManifest(_folder, _manifest);
@@ -322,5 +326,13 @@ public sealed class FileTransaction
             BackupStore.SaveManifest(_folder, _manifest);
             throw;
         }
+    }
+
+    /// <summary>BMS or a virus scanner may be reading a file just now; that takes a moment, not a minute.</summary>
+    private static void WhenFree(Action act)
+    {
+        for (int tries = 0; ; tries++)
+            try { act(); return; }
+            catch (Exception e) when (tries < 20 && (e is IOException or UnauthorizedAccessException)) { Thread.Sleep(100); }
     }
 }

@@ -40,5 +40,6 @@ public sealed class AppState
         catch (JsonException e) { throw new InvalidDataException($"{path} is damaged.", e); }
     }
 
+    internal static AppState From(byte[] saved) => JsonSerializer.Deserialize<AppState>(saved)!;
     public byte[] ToBytes() => JsonSerializer.SerializeToUtf8Bytes(this, Json);
 }

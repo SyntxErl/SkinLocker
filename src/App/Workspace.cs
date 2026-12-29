@@ -43,7 +43,7 @@ public sealed class Workspace
         catch (JsonException) { Settings = new(); }
         Scratch = Path.Combine(dataDir, "unpacked"); ClearScratch();
         Store = new BackupStore(Path.Combine(dataDir, "backups"), data.Former);
-        Editor = new SkinEditor(Store, Path.Combine(dataDir, "skins.json"), GameGuard.ThrowIfRunning);
+        Editor = new SkinEditor(Store, Path.Combine(dataDir, "skins.json"), GameGuard.ThrowIfSkinsLocked, GameGuard.IsRunning);
         // The user may have moved or reinstalled BMS since the last time; Windows then knows the new place.
         var dir = new[] { baseDir, Settings.BaseDir }.FirstOrDefault(d => d != null && GameInstall.IsSupported(d)) ?? GameInstall.FindBaseDir();
         if (dir != null) OpenGame(dir);

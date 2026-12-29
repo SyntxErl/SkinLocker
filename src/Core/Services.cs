@@ -1,23 +1,48 @@
 using System.Diagnostics;
+using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
 namespace BmsSkins.Core;
 
+/// <summary>Blocked: the BMS editor runs, or the game does and does not say what it is doing.</summary>
+public enum GameState { Closed, Menus, In3D, Blocked }
+
 public static class GameGuard
 {
-    public static bool IsRunning()
+    public static bool IsRunning() => State() != GameState.Closed;
+
+    public static GameState State()
     {
+        bool game = false, editor = false;
         foreach (var name in new[] { "Falcon BMS", "Editor" })
             foreach (var p in Process.GetProcessesByName(name))
                 using (p)
-                {
-                    if (name != "Editor") return true;
                     // "Editor" is a common name; only the BMS one matters.
-                    if (IsBmsEditor(PathOf(p.Id))) return true;
-                }
-        return false;
+                    if (name != "Editor") game = true; else if (IsBmsEditor(PathOf(p.Id))) editor = true;
+        return Decide(game, editor, game ? ReadIn3D() : null);
+    }
+
+    internal static GameState Decide(bool game, bool editor, bool? in3D) =>
+        editor ? GameState.Blocked : !game ? GameState.Closed : in3D switch { true => GameState.In3D, false => GameState.Menus, null => GameState.Blocked };
+
+    /// <summary>
+    /// The flag BMS shares with other programs (IntellivibeData in Tools/SharedMem/IVibeData.h). Null when it cannot be read or BMS is closing.
+    /// BMS sets it when loading is over and clears it before 3D is taken down, so "not in 3D" includes both loading screens.
+    /// Changes made then have to be harmless, see <see cref="SkinEditor"/>.
+    /// </summary>
+    internal static bool? ReadIn3D(string area = "FalconIntellivibeSharedMemoryArea")
+    {
+        const int in3D = 15, exiting = 20;
+        if (!OperatingSystem.IsWindows()) return null;
+        try
+        {
+            // Opened anew each time: a handle kept open would keep the area alive after BMS is gone.
+            using var map = MemoryMappedFile.OpenExisting(area, MemoryMappedFileRights.Read); using var v = map.CreateViewAccessor(0, exiting + 1, MemoryMappedFileAccess.Read);
+            return v.ReadByte(exiting) != 0 ? null : v.ReadByte(in3D) != 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
     /// <summary>The BMS editor sits beside the game, whatever the user called the folder.</summary>
@@ -39,6 +64,14 @@ public static class GameGuard
     {
         if (IsRunning()) throw new InvalidOperationException("Falcon BMS or its editor is running. Close it and try again.");
     }
+
+    /// <summary>Skins may also change while BMS shows its 2D menus: it loads their textures anew for every flight.</summary>
+    public static void ThrowIfSkinsLocked()
+    {
+        var s = State();
+        if (s == GameState.In3D) throw new InvalidOperationException("Falcon BMS is in 3D. Go back to 2D and try again.");
+        if (s == GameState.Blocked) ThrowIfRunning();
+    }
 }
 
 /// <summary>Works out which texture of a skin each downloaded file is meant to replace.</summary>
@@ -57,6 +90,7 @@ public static class TextureMatcher
     public static Dictionary<string, string> Match(ModelFolder model, int baseSet, IEnumerable<string> paths)
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < model.SetCount; i++) model.Separate(i); // the other skins tell what the names mean
         var targets = model.TexturesOf(baseSet);
         var named = new List<(string Path, List<(string File, bool Paint)> Places)>(); var rest = new List<string>();
         var dds = paths.Where(p => p.EndsWith(".dds", StringComparison.OrdinalIgnoreCase)).ToList();

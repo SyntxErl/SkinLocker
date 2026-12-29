@@ -43,7 +43,9 @@ public partial class MainWindow : AppWindow
     private CampaignFile? _campaign;
     private readonly Dictionary<int, int> _pending = new();
     private readonly Dictionary<string, ModelFolder?> _models = new();
-    private bool _updating, _running;
+    private bool _updating;
+    private GameState _game;
+    private bool _running => _game != GameState.Closed;
     private readonly Stack<Dictionary<int, int>> _steps = new(); // squadron choices before each step, for Ctrl+Z
     private (string ModelId, int Slot)? _offer; // the skin the user came with from the Skins page
     private Func<Task>? _statusUndo;
@@ -68,16 +70,33 @@ public partial class MainWindow : AppWindow
         });
         Closing += (_, e) => { e.Cancel = !MayLeaveCampaign(); if (!e.Cancel) { _ws.Settings.ThumbnailSize = Math.Round(SizeSlider.Value); _ws.Settings.Aircraft = _model?.Id; _ws.Settings.CampaignFile = _campaign?.Path; _ws.SaveSettings(); } };
         TabSkins.IsChecked = true; ShowActions();
-        Activated += async (_, _) => await CatchUp();
+        Activated += async (_, _) => { await WatchGame(); await CatchUp(); }; // coming back from BMS, the state is right at once
         var watch = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) }; watch.Tick += async (_, _) => await WatchGame(); watch.Start(); _ = WatchGame();
     }
 
-    /// <summary>Says up front that changes have to wait while BMS runs, instead of after the work is done.</summary>
+    /// <summary>Says up front what can be changed while BMS runs, instead of after the work is done.</summary>
     private async Task WatchGame()
     {
-        bool now = await Task.Run(GameGuard.IsRunning); if (now == _running) return;
-        _running = now; if (!now && Root.IsEnabled) await Recover(); GameNote.Visibility = now ? Visibility.Visible : Visibility.Collapsed; ShowActions(); ShowSaveButtons();
+        var now = await Task.Run(GameGuard.State); if (now == _game) return;
+        if (now == GameState.In3D) Say(""); // what was said about the next flight is over
+        _game = now; if (!_running && Root.IsEnabled) await Recover(); ShowGameNote(); ShowActions(); ShowSaveButtons(); ShowUndoButton();
     }
+    private void ShowGameNote()
+    {
+        // Only what matters on the page in view, in one short line.
+        GameNote.Text = _game switch
+        {
+            GameState.Closed => "",
+            _ when TabCampaign.IsChecked == true => "Falcon BMS is running. Close it to save squadrons.",
+            _ when TabHistory.IsChecked == true => "Falcon BMS is running. Close it to undo changes.",
+            GameState.Menus => "Falcon BMS is in 2D. Skins you change now show on your next flight.",
+            GameState.In3D => "Falcon BMS is in 3D. Go back to 2D to change skins.",
+            _ => "Falcon BMS is running. Close it to change skins.",
+        };
+        GameNote.Visibility = _running ? Visibility.Visible : Visibility.Collapsed;
+    }
+    /// <summary>Tells when a change can be seen, for a BMS that is running.</summary>
+    private string NextFlight => _game == GameState.Menus ? " It shows on your next flight." : "";
 
     /// <summary>Rolls back a change that was cut short. The rest of the program works without it, so a failure is only reported.</summary>
     private async Task Recover()
@@ -125,7 +144,14 @@ public partial class MainWindow : AppWindow
         StatusUndo.Visibility = undo != null ? Visibility.Visible : Visibility.Collapsed; StatusNext.Visibility = offerSquadrons ? Visibility.Visible : Visibility.Collapsed;
     }
     private async void UndoStatus(object s, RoutedEventArgs e) { if (_statusUndo is { } undo) await undo(); }
-    private Task UndoNewest() => _ws.Store.List().FirstOrDefault(h => h.Manifest.Status == "done") is { } last ? Undo(last, false) : Task.CompletedTask;
+    private Task UndoNewest() => _running && _ws.Editor.CanTakeBack ? TakeBack() : _ws.Store.List().FirstOrDefault(h => h.Manifest.Status == "done") is { } last ? Undo(last, false) : Task.CompletedTask;
+
+    /// <summary>Undo while BMS shows its menus.</summary>
+    private async Task TakeBack()
+    {
+        bool ok = await Run("Undoing…", () => Task.Run(_ws.Editor.TakeBack));
+        await SkinsChanged(null); if (ok) Say(_game == GameState.Menus ? "Undone. The old skin shows on your next flight." : "Undone.");
+    }
 
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
@@ -220,6 +246,7 @@ public partial class MainWindow : AppWindow
         SkinsPage.Visibility = s == TabSkins ? Visibility.Visible : Visibility.Collapsed;
         CampaignPage.Visibility = s == TabCampaign ? Visibility.Visible : Visibility.Collapsed;
         HistoryPage.Visibility = s == TabHistory ? Visibility.Visible : Visibility.Collapsed;
+        ShowGameNote();
         if (s == TabHistory) ShowHistory();
         if (s == TabCampaign && _ws.Theater != null) ShowSquadrons();
     }
@@ -263,9 +290,11 @@ public partial class MainWindow : AppWindow
 
     private void ShowActions()
     {
-        var t = Sheet.Current; bool ok = _model != null && _model.CannotEditReason == null; GiveButton.IsEnabled = ok && t is { Empty: false }; FolderOpenButton.IsEnabled = _model != null; ok &= !_running;
+        var t = Sheet.Current; bool ok = _model != null && _model.CannotEditReason == null; GiveButton.IsEnabled = ok && t is { Empty: false }; FolderOpenButton.IsEnabled = _model != null; ok &= _game is GameState.Closed or GameState.Menus;
         bool hasEmpty = Sheet.Items.OfType<SkinTile>().Any(x => x.Empty);
-        AddButton.IsEnabled = ok && (_model!.CannotAddReason == null || hasEmpty); ReplaceButton.IsEnabled = ok && t != null; RemoveButton.IsEnabled = ok && t is { Empty: false } && Sheet.Items.OfType<SkinTile>().Count(x => !x.Empty) > 1; // one has to take its place
+        AddButton.IsEnabled = ok && (hasEmpty || !_running && _model!.CannotAddReason == null); // BMS reads the number of skins only when it starts
+        AddButton.ToolTip = _running && !AddButton.IsEnabled && _model != null ? _game switch { GameState.Menus => "Close Falcon BMS to add a skin. Replace… works now.", GameState.In3D => "Go back to 2D first.", _ => "Close Falcon BMS first." } : "Add a new skin. You can also drop DDS files, a folder or a zip here";
+        ReplaceButton.IsEnabled = ok && t != null; RemoveButton.IsEnabled = ok && t is { Empty: false } && Sheet.Items.OfType<SkinTile>().Count(x => !x.Empty) > 1; // one has to take its place
     }
 
     /// <summary>Which squadrons of the open campaign file wear the selected skin, choices not saved included.</summary>
@@ -320,7 +349,7 @@ public partial class MainWindow : AppWindow
             if (await Run("Copying textures…", () => Task.Run(() => { if (slot is { } i) _ws.Editor.Replace(m, i, name, files); else at = _ws.Editor.Add(m, name, from, files); })))
             {
                 _ws.ClearScratch(); await SkinsChanged(at);
-                Say(slot == null ? $"Added {name} to {m.Label} as skin {at + 1}." : $"Replaced skin {at + 1} of {m.Label} with {name}.", UndoNewest, slot == null);
+                Say((slot == null ? $"Added {name} to {m.Label} as skin {at + 1}." : $"Replaced skin {at + 1} of {m.Label} with {name}.") + NextFlight, UndoNewest, slot == null);
                 return;
             }
             // It did not work: open the dialog again with everything still in it.
@@ -337,13 +366,13 @@ public partial class MainWindow : AppWindow
         // Choices not saved yet count as use too, or they would end up pointing at nothing.
         var unsaved = _campaign?.Squadrons.Where(q => q.Aircraft.ModelId == m.Id && _pending.TryGetValue(q.Offset, out var p) && p == set).ToList() ?? new();
         var taken = _pending.Values.ToHashSet();
-        var d = new RemoveDialog(_ws, m, set, uses, unread, unsaved.Select(q => q.Number).ToList()) { Owner = this };
+        var d = new RemoveDialog(_ws, m, set, uses, unread, unsaved.Select(q => q.Number).ToList(), _running) { Owner = this };
         if (d.ShowDialog() != true) return;
         int standIn = d.StandIn;
         // A file that could not be read might use the slot, so then no slot is given up.
         bool ok = await Run("Removing…", () => Task.Run(() => _ws.Editor.Remove(m, set, standIn, i => unread.Count > 0 || taken.Contains(i) || uses.Any(u => u.Squadron.Uses(i)))));
         await SkinsChanged(set);
-        if (ok) Say($"Removed skin {set + 1} of {m.Label}.", UndoNewest);
+        if (ok) Say($"Removed skin {set + 1} of {m.Label}." + NextFlight, UndoNewest);
     }
 
     // ---- squadrons ----
@@ -544,6 +573,7 @@ public partial class MainWindow : AppWindow
     private async void UndoSelected(object s, RoutedEventArgs e) { if (HistoryList.SelectedItem is HistoryRow h) await Undo(h.Entry, true); }
     private async void UndoLast()
     {
+        if (_running && _ws.Editor.CanTakeBack) { await TakeBack(); return; }
         if (_ws.Store.List().FirstOrDefault(h => h.Manifest.Status != "undone") is not { } last) return;
         if (_ws.Store.CanUndo(last)) await Undo(last, true); else Say("Undo is not available: the backup was deleted.");
     }

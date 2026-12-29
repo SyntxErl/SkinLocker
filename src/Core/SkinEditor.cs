@@ -7,6 +7,11 @@ namespace BmsSkins.Core;
 public sealed class CannotReapplyException(string message) : InvalidOperationException(message);
 
 /// <summary>Adds, replaces and removes skins. Slots are never renumbered, so squadrons keep the skin they had.</summary>
+/// <remarks>
+/// While BMS runs it knows the number of skins from its start, but reads the lists, the materials and the textures again
+/// whenever a model is needed. So the number must not change then (BMS stops if it does not match the lists), and what a
+/// loaded model may still point to has to stay: old materials and textures go with the first change after BMS is closed.
+/// </remarks>
 public sealed class SkinEditor
 {
     // Everything the app creates carries this mark; nothing without it is ever deleted or overwritten.
@@ -14,11 +19,16 @@ public sealed class SkinEditor
     private readonly BackupStore _store;
     private readonly string _statePath;
     private readonly Action _guard;
+    private readonly Func<bool> _isRunning;
+    private bool _live; // BMS was running when the current change began
+    private sealed record Before(string Root, string Id, string Label, List<List<string[]>> Sets, byte[] State, string Entry = "");
+    private Before? _opened, _before; // how things were before the current change, and before the newest one made while BMS ran
 
-    /// <param name="guard">Throws when it is not safe to write, for example while BMS runs.</param>
-    public SkinEditor(BackupStore store, string statePath, Action? guard = null)
+    /// <param name="guard">Throws when it is not safe to write, for example while BMS is in 3D.</param>
+    /// <param name="isRunning">Whether BMS runs at all.</param>
+    public SkinEditor(BackupStore store, string statePath, Action? guard = null, Func<bool>? isRunning = null)
     {
-        _store = store; _statePath = statePath; _guard = guard ?? (() => { });
+        _store = store; _statePath = statePath; _guard = guard ?? (() => { }); _isRunning = isRunning ?? (() => false);
     }
 
     public ModelState? StateOf(ModelFolder m)
@@ -63,6 +73,7 @@ public sealed class SkinEditor
         RequireFiles(files);
         var empty = ms.Slots.Where(s => s.StandIn != null).OrderBy(s => s.Index).FirstOrDefault();
         int target = empty?.Index ?? m.SetCount;
+        if (_live && empty == null) throw new InvalidOperationException(CountIsFixed);
         if (empty == null && m.CannotAddReason != null) throw new InvalidOperationException(m.CannotAddReason);
         var tx = _store.Begin($"Add \"{name}\" to {m.Label} as skin {target + 1}");
         Put(m, ms, target, name, null, Build(m, baseSet, files, tx));
@@ -116,7 +127,7 @@ public sealed class SkinEditor
         Put(m, ms, set, "", standIn, GroupsOf(m, standIn));
 
         int before = m.SetCount;
-        while (m.CannotAddReason == null && m.SetCount > ms.StockCount && ms.Slot(m.SetCount - 1)?.StandIn != null && !isUsed(m.SetCount - 1))
+        while (!_live && m.CannotAddReason == null && m.SetCount > ms.StockCount && ms.Slot(m.SetCount - 1)?.StandIn != null && !isUsed(m.SetCount - 1))
         {
             int last = m.SetCount - 1;
             foreach (var l in m.Lods) l.Sets.RemoveAt(last);
@@ -151,7 +162,7 @@ public sealed class SkinEditor
     /// <summary>Puts the app's skins back in their old slots after a game update reset the files.</summary>
     public void Reapply(string modelsRoot, string id, string? label = null)
     {
-        _guard();
+        Begin();
         AppState state;
         try { state = Load(modelsRoot, id); } catch (InvalidDataException) { throw new CannotReapplyException("The list of added skins is damaged."); }
         if (!state.Models.TryGetValue(AppState.Key(modelsRoot, id), out var ms) || ms.Slots.Count == 0) return;
@@ -188,11 +199,29 @@ public sealed class SkinEditor
         tx.Commit();
     }
 
+    /// <summary>Whether the newest change was made while BMS ran and can be taken back with BMS still running.</summary>
+    public bool CanTakeBack => _before is { } b && _store.List().FirstOrDefault(e => e.Manifest.Status == "done")?.Folder == b.Entry;
+
+    /// <summary>
+    /// The undo for a running BMS. A normal undo deletes the new textures, and a loaded model may still need them. This
+    /// only points the lists back to the old skin, whose files are all still there.
+    /// </summary>
+    public void TakeBack()
+    {
+        if (!CanTakeBack || _before is not { } b) throw new InvalidOperationException("There is nothing to take back.");
+        var now = ModelFolder.Load(b.Root, b.Id); now.Label = b.Label; var (m, _, _) = Open(now);
+        for (int i = 0; i < m.Lods.Count; i++) { m.Lods[i].Sets.Clear(); m.Lods[i].Sets.AddRange(b.Sets[i]); }
+        var state = AppState.From(b.State); var key = AppState.Key(b.Root, b.Id); if (!state.Models.TryGetValue(key, out var ms)) state.Models[key] = ms = new ModelState { StockCount = m.SetCount };
+        Finish(m, state, ms, _store.Begin($"Take back the last change to {m.Label}")); _before = null;
+    }
+
     // ---- internals ----
+
+    private void Begin() { _live = _isRunning(); _opened = null; _guard(); }
 
     private (ModelFolder, AppState, ModelState) Open(ModelFolder model)
     {
-        _guard();
+        Begin();
         // Always start from what is on disk now, not from what the screen was showing.
         if (NeedsReapply(model.ModelsRoot, model.Id))
             throw new InvalidOperationException("The added skins of this aircraft no longer match the game files. Use Restore skins first.");
@@ -200,6 +229,7 @@ public sealed class SkinEditor
         m.Label = model.Label;
         if (m.CannotEditReason != null) throw new InvalidOperationException(m.CannotEditReason);
         var state = Load(m.ModelsRoot, m.Id);
+        _opened = new(m.ModelsRoot, m.Id, m.Label, m.Lods.Select(l => l.Sets.ToList()).ToList(), state.ToBytes());
         var key = AppState.Key(m.ModelsRoot, m.Id);
         if (!state.Models.TryGetValue(key, out var ms)) state.Models[key] = ms = new ModelState();
         if (ms.Slots.Count == 0) ms.StockCount = m.SetCount;
@@ -227,19 +257,17 @@ public sealed class SkinEditor
     /// <summary>Clones the materials of a skin that use a supplied texture; all others are shared with the base.</summary>
     private static Dictionary<string, string[]> Build(ModelFolder m, int baseSet, IReadOnlyDictionary<string, string> files, FileTransaction tx)
     {
-        CheckSlot(m, baseSet);
+        CheckSlot(m, baseSet); m.Separate(baseSet);
         var id = "_bsi" + Guid.NewGuid().ToString("N")[..8];
         var newFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var copied = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (file, source) in files)
         {
-            if (copied.TryGetValue(Path.GetFullPath(source), out var same)) { newFiles[file] = same; continue; } // one file for two places
+            // Always a copy of its own, also when one file is used for two places: a texture they share would make them one place for good.
             var stem = Mark.Replace(Path.GetFileNameWithoutExtension(file), "") + id;
             var name = stem + ".dds";
             for (int i = 2; newFiles.ContainsValue(name); i++) name = $"{stem}_{i}.dds";
             newFiles[file] = name;
             tx.CopyIn(source, Path.Combine(m.Dir, name));
-            copied[Path.GetFullPath(source)] = name;
         }
         var renamed = new Dictionary<string, string>();
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -283,11 +311,14 @@ public sealed class SkinEditor
             }
     }
 
+    private const string CountIsFixed = "Falcon BMS only reads the number of skins when it starts. Close it to add a skin, or replace one instead.";
+
     private void Finish(ModelFolder m, AppState state, ModelState ms, FileTransaction tx)
     {
+        if (_live && ModelFolder.SetCountIn(m.ParentPath) != m.SetCount) throw new InvalidOperationException(CountIsFixed);
         // Drop our own materials and textures that no skin uses any more.
         var inUse = m.Lods.SelectMany(l => l.Sets).SelectMany(s => s).ToHashSet();
-        var dead = m.Materials.Where(x => IsOurs(ModelFolder.NameOf(x)) && !inUse.Contains(ModelFolder.NameOf(x))).ToList();
+        var dead = m.Materials.Where(x => !_live && IsOurs(ModelFolder.NameOf(x)) && !inUse.Contains(ModelFolder.NameOf(x))).ToList();
         foreach (var d in dead) m.Materials.Remove(d);
         var live = m.Materials.SelectMany(ModelFolder.TexturesIn).Select(t => t.File).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var f in dead.SelectMany(ModelFolder.TexturesIn).Select(t => t.File).Distinct(StringComparer.OrdinalIgnoreCase))
@@ -302,10 +333,13 @@ public sealed class SkinEditor
             if (l.Sets.Count != m.SetCount || l.Sets.Any(s => s.Length != l.Sets[0].Length))
                 throw new InvalidOperationException("Internal check failed: material lists do not match. No files were changed.");
 
+        // Materials before the lists that name them, so a model loaded in between finds all it needs.
         tx.Write(m.MaterialsPath, m.MaterialsBytes());
         foreach (var l in m.Lods) tx.Write(l.MtiPath, ModelFolder.MtiBytes(l));
-        tx.Write(m.ParentPath, m.ParentBytes());
+        if (!_live) tx.Write(m.ParentPath, m.ParentBytes());
         tx.Write(FileFor(m.ModelsRoot, m.Id), state.ToBytes());
-        tx.Commit();
+        // Copying textures takes a while; the user may have started BMS or a flight since.
+        tx.Commit(() => { _guard(); if (!_live && _isRunning()) throw new InvalidOperationException("Falcon BMS was started in the meantime. No files were changed."); });
+        _before = _live && _opened != null ? _opened with { Entry = tx.BackupFolder } : null;
     }
 }

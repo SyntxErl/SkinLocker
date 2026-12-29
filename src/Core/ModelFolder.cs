@@ -221,6 +221,26 @@ public sealed class ModelFolder
     public IEnumerable<string> MaterialsOf(int set) => Lods.SelectMany(l => l.Sets[set]).Distinct();
 
     /// <summary>Every texture file a skin uses, body textures first.</summary>
+    /// <summary>
+    /// Before 1.1.1, one file used for two places was stored once, and the two places could not be told apart again: the
+    /// fin of the F-16 kept the normal map of its body. Such a place goes back to its stock texture, unless it gets a
+    /// new one. Only in memory; it is written with the next change to the skin.
+    /// </summary>
+    public void Separate(int set)
+    {
+        // Every texture of an added skin with the one its stock material has in the same place.
+        var all = MaterialsOf(set).Where(n => SkinTextures.Untagged(n) != n && FindMaterial(SkinTextures.Untagged(n)) != null)
+            .SelectMany(n => TexturesIn(FindMaterial(n)).Zip(TexturesIn(FindMaterial(SkinTextures.Untagged(n)))))
+            .Where(p => p.First.Slot == p.Second.Slot).ToList();
+        foreach (var g in all.GroupBy(p => p.First.File, StringComparer.OrdinalIgnoreCase).ToList())
+        {
+            // The app names a file after the place it was made for.
+            bool Own((JsonNode Node, string File, int Slot) stock) => string.Equals(SkinTextures.Untagged(g.Key), stock.File, StringComparison.OrdinalIgnoreCase);
+            if (SkinTextures.Untagged(g.Key) == g.Key || !g.Any(p => Own(p.Second))) continue;
+            foreach (var p in g.Where(p => !Own(p.Second))) p.First.Node["File"] = p.Second.File;
+        }
+    }
+
     public IReadOnlyList<SkinTexture> TexturesOf(int set) =>
         MaterialsOf(set).SelectMany(n => TexturesIn(FindMaterial(n)).Select(t => (Mat: n, t.File, t.Slot)))
             .GroupBy(x => x.File, StringComparer.OrdinalIgnoreCase)

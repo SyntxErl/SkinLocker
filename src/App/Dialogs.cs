@@ -98,7 +98,7 @@ public sealed class SkinDialog : AppWindow
 
     private void Draw()
     {
-        _rows.Children.Clear();
+        _rows.Children.Clear(); _m.Separate(BaseSet);
         if (_lost.Count > 0)
         {
             _rows.Children.Add(new TextBlock { Text = "Unassigned files", FontWeight = FontWeights.SemiBold, Margin = new Thickness(6, 8, 0, 2) });
@@ -176,12 +176,12 @@ public sealed class RemoveDialog : AppWindow
     private readonly SkinCombo _stand;
     public int StandIn => _stand.Slot;
 
-    public RemoveDialog(Workspace ws, ModelFolder m, int set, List<SkinUse> uses, List<string> unread, IReadOnlyList<int> unsaved)
+    public RemoveDialog(Workspace ws, ModelFolder m, int set, List<SkinUse> uses, List<string> unread, IReadOnlyList<int> unsaved, bool running)
     {
         Title = $"Remove skin {set + 1} of {m.Label}"; Width = 460; SizeToContent = SizeToContent.Height; MaxHeight = 720; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterOwner;
         var st = ws.Editor.StateOf(m); var mine = uses.Where(u => u.Squadron.Uses(set)).ToList();
         _stand = new SkinCombo(ws, m, set); System.Windows.Automation.AutomationProperties.SetName(_stand, "Replacement skin");
-        bool goes = m.CannotAddReason == null && set == m.SetCount - 1 && set >= (st?.StockCount ?? m.SetCount) && mine.Count == 0 && unread.Count == 0 && unsaved.Count == 0;
+        bool goes = !running && m.CannotAddReason == null && set == m.SetCount - 1 && set >= (st?.StockCount ?? m.SetCount) && mine.Count == 0 && unread.Count == 0 && unsaved.Count == 0;
         TextBlock T(string s, double top = 12) => new() { Text = s, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, top, 0, 0) };
         var p = new StackPanel { Margin = new Thickness(14) };
         p.Children.Add(T(goes ? "This is the last slot and no squadron uses it. The slot will be deleted."
