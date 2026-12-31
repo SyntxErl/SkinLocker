@@ -204,41 +204,58 @@ public sealed class RemoveDialog : AppWindow
 /// <summary>Chooses which backups to delete. What nobody needs any more is ticked; what costs an undo is not.</summary>
 public sealed class CleanupDialog : AppWindow
 {
-    private readonly List<BackupEntry> _all; private readonly CheckBox _undone = new() { IsChecked = true }, _textures = new(); private readonly ComboBox _age = new() { Width = 150 };
+    private readonly List<BackupEntry> _all; private readonly IReadOnlyList<Leftover> _old; private readonly bool _running;
+    private readonly CheckBox _undone = new() { IsChecked = true }, _textures = new(), _left = new(); private readonly ComboBox _age = new() { Width = 150 };
     private readonly TextBlock _total = new() { VerticalAlignment = VerticalAlignment.Center }; private readonly Button _delete = new() { Content = "Delete", MinWidth = 80, Margin = new Thickness(4, 0, 0, 0) };
     public IReadOnlyList<BackupEntry> Chosen { get; private set; } = Array.Empty<BackupEntry>();
+    public IReadOnlyList<Leftover> ChosenLeftovers { get; private set; } = Array.Empty<Leftover>();
 
     public static string Text(long bytes) => bytes >= 1_000_000_000 ? $"{bytes / 1e9:0.0} GB" : bytes >= 1_000_000 ? $"{bytes / 1e6:0} MB" : bytes > 0 ? "< 1 MB" : "";
 
-    public CleanupDialog(BackupStore store)
+    /// <param name="old">Textures no skin uses that are still in the BMS folder.</param>
+    public CleanupDialog(BackupStore store, IReadOnlyList<Leftover> old, bool running)
     {
+        _old = old; _running = running;
         _all = store.List().Where(e => BackupStore.Cleanable(e) > 0).ToList();
         Title = "Clean up backups"; Width = 470; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; WindowStartupLocation = WindowStartupLocation.CenterOwner;
         foreach (var (text, days) in new[] { ("Any age", 0), ("Older than 7 days", 7), ("Older than 30 days", 30), ("Older than 90 days", 90) }) _age.Items.Add(new ComboBoxItem { Content = text, Tag = days });
         _age.SelectedIndex = 0; System.Windows.Automation.AutomationProperties.SetName(_age, "Age");
-        System.Windows.Automation.AutomationProperties.SetName(_undone, "Undone changes"); System.Windows.Automation.AutomationProperties.SetName(_textures, "Textures of removed and replaced skins");
-        _age.SelectionChanged += (_, _) => Count(); foreach (var box in new[] { _undone, _textures }) { box.Checked += (_, _) => Count(); box.Unchecked += (_, _) => Count(); }
-        _delete.Click += (_, _) => { Chosen = Pick(); DialogResult = true; };
+        System.Windows.Automation.AutomationProperties.SetName(_undone, "Undone changes"); System.Windows.Automation.AutomationProperties.SetName(_textures, "Textures of removed and replaced skins"); System.Windows.Automation.AutomationProperties.SetName(_left, "Old textures in the BMS folder");
+        _age.SelectionChanged += (_, _) => Count(); foreach (var box in new[] { _undone, _textures, _left }) { box.Checked += (_, _) => Count(); box.Unchecked += (_, _) => Count(); }
+        _delete.Click += (_, _) => { Chosen = Pick(); ChosenLeftovers = PickOld(); DialogResult = true; };
         // Deleting is final, so Enter does not do it.
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Children = { new Button { Content = "Cancel", MinWidth = 80, IsCancel = true, IsDefault = true }, _delete } }; DockPanel.SetDock(buttons, Dock.Right);
-        Content = new StackPanel { Margin = new Thickness(14), Children = { _undone, _textures,
+        Content = new StackPanel { Margin = new Thickness(14), Children = { _undone, _textures, _left,
             new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(26, 8, 0, 0), Children = { new TextBlock { Text = "Age", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) }, _age } },
             new DockPanel { Margin = new Thickness(0, 18, 0, 0), Children = { buttons, _total } } } };
         Count();
     }
 
-    private IEnumerable<BackupEntry> OfAge() { int days = (int)((ComboBoxItem)_age.SelectedItem).Tag; return _all.Where(e => days == 0 || e.Manifest.When < DateTime.Now.AddDays(-days)); }
+    private bool IsOfAge(DateTime when) { int days = (int)((ComboBoxItem)_age.SelectedItem).Tag; return days == 0 || when < DateTime.Now.AddDays(-days); }
+    private IEnumerable<BackupEntry> OfAge() => _all.Where(e => IsOfAge(e.Manifest.When));
+    private List<Leftover> OldOfAge() => _old.Where(o => IsOfAge(o.LastChange)).ToList();
+    private List<Leftover> PickOld() => _left is { IsEnabled: true, IsChecked: true } ? OldOfAge() : new();
     private List<BackupEntry> Pick() => OfAge().Where(e => (e.Manifest.Status == "undone" ? _undone : _textures) is { IsEnabled: true, IsChecked: true }).ToList();
 
     private void Count()
     {
         void Show(CheckBox box, bool undone, string title, string effect)
         {
-            var some = OfAge().Where(e => e.Manifest.Status == "undone" == undone).ToList(); long size = some.Sum(BackupStore.Cleanable); box.IsEnabled = some.Count > 0;
-            box.Content = new StackPanel { Children = { new TextBlock { Text = some.Count == 0 ? $"{title}: none" : $"{title}: {some.Count}, {Text(size)}" }, new TextBlock { Text = effect, Foreground = (Brush)FindResource("Dim"), TextWrapping = TextWrapping.Wrap } } };
+            var some = OfAge().Where(e => e.Manifest.Status == "undone" == undone).ToList();
+            Fill(box, some.Count, some.Count.ToString(), some.Sum(BackupStore.Cleanable), title, effect);
+        }
+        void Fill(CheckBox box, int count, string counted, long size, string title, string effect)
+        {
+            box.IsEnabled = count > 0;
+            box.Content = new StackPanel { Children = { new TextBlock { Text = count == 0 ? $"{title}: none" : $"{title}: {counted}, {Text(size)}" }, new TextBlock { Text = effect, Foreground = (Brush)FindResource("Dim"), TextWrapping = TextWrapping.Wrap } } };
         }
         Show(_undone, true, "Undone changes", "Not needed any more.");
         Show(_textures, false, "Textures of removed and replaced skins", "These changes, and older ones to the same aircraft, can no longer be undone. Installed skins are not affected.");
-        long total = Pick().Sum(BackupStore.Cleanable); _total.Text = total > 0 ? $"Frees {Text(total)}" : "Nothing selected"; _delete.IsEnabled = total > 0;
+        // Only there when a skin was changed in 2D; everybody else has nothing to read about it.
+        var old = OldOfAge(); int files = old.Sum(o => o.Files.Count); _left.Visibility = _old.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        Fill(_left, files, $"{files} file{(files == 1 ? "" : "s")}", old.Sum(o => o.Size), "Old textures in the BMS folder", _running ? "BMS may still use them. Close it to delete them."
+            : "Left from skins changed while BMS was running. All changes so far to the same aircraft can no longer be undone. Installed skins are not affected.");
+        if (_running) _left.IsEnabled = false;
+        long total = Pick().Sum(BackupStore.Cleanable) + PickOld().Sum(o => o.Size); _total.Text = total > 0 ? $"Frees {Text(total)}" : "Nothing selected"; _delete.IsEnabled = total > 0;
     }
 }

@@ -40,6 +40,12 @@ You don't have to close BMS to replace or remove a skin. Go back to 2D, change i
 
 Close BMS to add a skin to a new slot, to save squadrons, or to undo older changes. If a 3D view of the aircraft is open in 2D, the munitions window for example, close it first or it keeps showing the old skin.
 
+## Glass roughness
+
+BMS ignores the roughness of the canopy glass on most aircraft. Select a skin and tick **Glass uses roughness** to change that for this skin. It only makes sense for skins made for it, with a roughness and full metal in the glass texture. On other skins the canopy turns milky. The option isn't shown for aircraft without this kind of glass. It works in 2D too and stays on when you replace the skin. A new skin with its own glass roughness starts with it off.
+
+It has been tried in the game on the F-16CM-50.
+
 ## Giving a squadron a skin
 
 ![The Squadrons tab with a campaign file open](images/squadrons.png)
@@ -53,7 +59,7 @@ Flights that are already planned for that squadron get the new skin too. Double-
 ## Good to know
 
 - If the panel lines on a skin look wrong and you installed it with a version before 1.1.1, replace it once more with all of its files. Older versions could put the normal map of one part on another.
-- When you replace a skin while BMS is running, the old textures stay in the BMS folder for a while, because the game may still be using them. They go to the backup the next time you change a skin with BMS closed.
+- When you replace a skin while BMS is running, the old textures stay in the BMS folder for a while, because the game may still be using them. They go to the backup the next time you change a skin of that aircraft with BMS closed. **Clean up…** can delete them too.
 - It has been tried in the game mostly with the F-16CM-50. Squadron skins have been checked in the files, but not properly in the game yet. If something looks wrong, please [open an issue](../../issues) with the aircraft and skin number.
 - Aircraft in the older BMS model format aren't supported and don't show up in the list.
 - Textures have to be DDS. PNG and PSD files won't work.

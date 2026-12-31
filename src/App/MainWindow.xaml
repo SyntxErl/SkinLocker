@@ -44,6 +44,7 @@
               <Button x:Name="FolderOpenButton" DockPanel.Dock="Right" Content="Open texture folder" Click="OpenTextureFolder" ToolTip="Open this aircraft's texture folder in Windows Explorer"/>
               <TextBlock x:Name="UseNote" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Dim}"/>
             </DockPanel>
+            <CheckBox x:Name="GlassBox" DockPanel.Dock="Bottom" Content="Glass uses roughness" Checked="GlassChanged" Unchecked="GlassChanged" HorizontalAlignment="Left" Margin="0,4,0,0" Visibility="Collapsed" ToolTipService.ShowOnDisabled="True" ToolTip="For skins made for it. On others the canopy turns milky. Applies to the selected skin"/>
             <local:SkinSheet x:Name="Sheet" TileWidth="{Binding Value, ElementName=SizeSlider}" AllowDrop="True" Drop="SheetDrop" DragOver="SheetDragOver" SelectionChanged="SkinSelected" AutomationProperties.Name="Skins"/>
           </DockPanel>
           <GridSplitter Grid.Column="3" HorizontalAlignment="Stretch" Background="Transparent"/>

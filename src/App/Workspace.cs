@@ -64,6 +64,11 @@ public sealed class Workspace
     public List<SkinUse> UsesOf(string modelId, out List<string> unreadable) => Campaigns.UsesOf(modelId,
         Game!.Theaters.Where(t => string.Equals(t.ModelsRoot, Theater!.ModelsRoot, StringComparison.OrdinalIgnoreCase)).Select(t => (t, Db(t))), out unreadable);
 
+    /// <summary>Textures left in the BMS folder by changes made while BMS ran.</summary>
+    public List<Leftover> Leftovers() => Game == null ? new() : Editor.Leftovers(Game.Theaters.Select(t => t.ModelsRoot));
+    public string AircraftName(string modelsRoot, string id) =>
+        Game!.Theaters.Where(t => string.Equals(t.ModelsRoot, modelsRoot, StringComparison.OrdinalIgnoreCase)).Take(1).SelectMany(t => Db(t).Aircraft).FirstOrDefault(a => a.ModelId == id)?.Name ?? id;
+
     /// <summary>The name given when the skin was added; nothing for skins that were already there.</summary>
     public string SkinName(ModelState? st, int set) => st?.Slot(set) switch
     {

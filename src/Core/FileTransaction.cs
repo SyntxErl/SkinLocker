@@ -122,6 +122,13 @@ public sealed class BackupStore
         return freed;
     }
 
+    /// <summary>Ends undo for an entry and for older ones that touch the same files, because files they need are about to be deleted.</summary>
+    internal void EndUndo(string folder)
+    {
+        var e = List().First(e => string.Equals(e.Folder, folder, StringComparison.OrdinalIgnoreCase));
+        e.Manifest.Status = "cleaned"; SaveManifest(e.Folder, e.Manifest);
+    }
+
     /// <summary>What a file looked like before the entry, or null when the entry does not change an existing file there.</summary>
     public static string? Before(BackupEntry entry, FileChange change) => change.Backup == null ? null : Path.Combine(entry.Folder, change.Backup);
 

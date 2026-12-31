@@ -220,7 +220,17 @@ public sealed class ModelFolder
 
     public IEnumerable<string> MaterialsOf(int set) => Lods.SelectMany(l => l.Sets[set]).Distinct();
 
-    /// <summary>Every texture file a skin uses, body textures first.</summary>
+    // BMS has two glass types with the same textures. The older one ignores the roughness.
+    private const string PlainGlass = "PBR-Glass", RoughGlass = "PBR-Glass-ARMW";
+    private static string? GlassType(JsonNode? mat) => mat?["Template"] is JsonObject t && (string?)t["File"] == "PBR" && (string?)t["Material"] is PlainGlass or RoughGlass
+        && TexturesIn(mat).Any(x => x.Slot == 1) ? (string?)mat["Template"]!["Material"] : null;
+    internal static bool IsGlass(JsonNode? mat) => GlassType(mat) != null;
+    internal static bool IsRough(JsonNode? mat) => GlassType(mat) == RoughGlass;
+    internal static void SetRough(JsonNode mat, bool on) => mat["Template"]!["Material"] = on ? RoughGlass : PlainGlass;
+
+    /// <summary>Whether BMS uses the roughness on the glass of a skin; null when the aircraft has no glass that can.</summary>
+    public bool? GlassRoughness(int set) => MaterialsOf(set).Select(FindMaterial).Where(IsGlass).ToList() is { Count: > 0 } g ? g.All(IsRough) : null;
+
     /// <summary>
     /// Before 1.1.1, one file used for two places was stored once, and the two places could not be told apart again: the
     /// fin of the F-16 kept the normal map of its body. Such a place goes back to its stock texture, unless it gets a
@@ -241,6 +251,7 @@ public sealed class ModelFolder
         }
     }
 
+    /// <summary>Every texture file a skin uses, body textures first.</summary>
     public IReadOnlyList<SkinTexture> TexturesOf(int set) =>
         MaterialsOf(set).SelectMany(n => TexturesIn(FindMaterial(n)).Select(t => (Mat: n, t.File, t.Slot)))
             .GroupBy(x => x.File, StringComparer.OrdinalIgnoreCase)

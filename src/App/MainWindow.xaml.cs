@@ -295,6 +295,8 @@ public partial class MainWindow : AppWindow
         AddButton.IsEnabled = ok && (hasEmpty || !_running && _model!.CannotAddReason == null); // BMS reads the number of skins only when it starts
         AddButton.ToolTip = _running && !AddButton.IsEnabled && _model != null ? _game switch { GameState.Menus => "Close Falcon BMS to add a skin. Replace… works now.", GameState.In3D => "Go back to 2D first.", _ => "Close Falcon BMS first." } : "Add a new skin. You can also drop DDS files, a folder or a zip here";
         ReplaceButton.IsEnabled = ok && t != null; RemoveButton.IsEnabled = ok && t is { Empty: false } && Sheet.Items.OfType<SkinTile>().Count(x => !x.Empty) > 1; // one has to take its place
+        var rough = _model != null && t is { Empty: false } && t.Slot < _model.SetCount ? _model.GlassRoughness(t.Slot) : null;
+        GlassBox.Visibility = rough == null ? Visibility.Collapsed : Visibility.Visible; GlassBox.IsChecked = rough == true; GlassBox.IsEnabled = ok;
     }
 
     /// <summary>Which squadrons of the open campaign file wear the selected skin, choices not saved included.</summary>
@@ -331,6 +333,17 @@ public partial class MainWindow : AppWindow
     private async void AddSkin(object s, RoutedEventArgs e) => await EditSkin(null);
     private async void ReplaceSkin(object s, RoutedEventArgs e) => await EditSkin(Sheet.Current?.Slot);
     private async void RemoveSkin(object s, RoutedEventArgs e) => await RemoveCurrent();
+
+    // Not on Click: screen readers tick a box without clicking it. ShowActions sets the box as well, then it already matches the skin.
+    private async void GlassChanged(object s, RoutedEventArgs e)
+    {
+        bool on = GlassBox.IsChecked == true;
+        if (_model is not { } m || Sheet.Current is not { Empty: false } t || t.Slot >= m.SetCount || m.GlassRoughness(t.Slot) is not { } now || now == on) return;
+        int at = t.Slot;
+        bool done = await Run("Changing the glass…", () => Task.Run(() => _ws.Editor.SetGlassRoughness(m, at, on)));
+        await SkinsChanged(at); // also puts the tick right after a failure
+        if (done) Say($"Glass roughness is {(on ? "on" : "off")} for skin {at + 1} of {m.Label}." + NextFlight, UndoNewest);
+    }
 
     private void SheetDragOver(object s, DragEventArgs e) { e.Effects = AddButton.IsEnabled && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; }
     private void SheetDrop(object s, DragEventArgs e)
@@ -561,8 +574,13 @@ public partial class MainWindow : AppWindow
     {
         var all = _ws.Store.List();
         HistoryList.ItemsSource = all.Select(h => new HistoryRow(h, h.Manifest.When.ToString("g"), h.Manifest.Title, CleanupDialog.Text(BackupStore.SizeOf(h)), h.Manifest.Status switch { "undone" => "undone", _ => _ws.Store.CanUndo(h, all) ? "" : "cannot be undone" })).ToList();
-        long size = all.Sum(BackupStore.SizeOf); BackupNote.Text = size > 0 ? $"Backups: {CleanupDialog.Text(size)}" : ""; CleanButton.IsEnabled = all.Any(h => BackupStore.Cleanable(h) > 0);
+        long size = all.Sum(BackupStore.SizeOf); BackupNote.Text = size > 0 ? $"Backups: {CleanupDialog.Text(size)}" : ""; _ = OfferCleanup(all.Any(h => BackupStore.Cleanable(h) > 0));
         ShowUndoButton();
+    }
+    private async Task OfferCleanup(bool backups)
+    {
+        CleanButton.IsEnabled = backups; if (backups) return;
+        if (await Task.Run(() => _ws.Leftovers().Count > 0)) CleanButton.IsEnabled = true;
     }
     private void HistorySelected(object s, SelectionChangedEventArgs e) => ShowUndoButton();
     private void ShowUndoButton()
@@ -580,10 +598,15 @@ public partial class MainWindow : AppWindow
 
     private async void CleanUp(object s, RoutedEventArgs e)
     {
-        var d = new CleanupDialog(_ws.Store) { Owner = this }; if (d.ShowDialog() != true) return;
-        var chosen = d.Chosen; long freed = 0;
-        bool ok = await Run("Deleting backups…", () => Task.Run(() => { foreach (var x in chosen) freed += _ws.Store.Clean(x); }));
-        ShowHistory(); if (ok) Say($"Deleted {CleanupDialog.Text(freed)} of backups.");
+        var old = new List<Leftover>(); if (!await Run("Checking old textures…", () => Task.Run(() => { old = _ws.Leftovers(); }))) return;
+        var d = new CleanupDialog(_ws.Store, old, _running) { Owner = this }; if (d.ShowDialog() != true) return;
+        var chosen = d.Chosen; var left = d.ChosenLeftovers; long freed = 0;
+        bool ok = await Run("Deleting…", () => Task.Run(() =>
+        {
+            foreach (var x in chosen) freed += _ws.Store.Clean(x);
+            foreach (var x in left) freed += _ws.Editor.DeleteLeftovers(x.ModelsRoot, x.Id, _ws.AircraftName(x.ModelsRoot, x.Id));
+        }));
+        ShowHistory(); if (ok) Say($"Deleted {CleanupDialog.Text(freed)}.");
     }
 
     /// <param name="ask">False right after a change, when the button beside its message is question enough.</param>
